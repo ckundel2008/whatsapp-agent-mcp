@@ -1,10 +1,10 @@
 {
   "name": "whatsapp-assistant",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Experimental Claude Code packaging for local macOS WhatsApp MCP tools. Codex-focused community release with scoped reads and confirmed replies.",
   "author": { "name": "ckundel2008", "url": "https://github.com/ckundel2008" },
   "homepage": "https://github.com/ckundel2008/whatsapp-agent-mcp",
   "repository": "https://github.com/ckundel2008/whatsapp-agent-mcp",
   "license": "MIT",
-  "keywords": ["whatsapp", "mcp", "mcp-server", "codex", "claude-code", "agent-skills", "macos", "local-first", "privacy"]
+  "keywords": ["whatsapp", "mcp", "mcp-server", "codex", "claude-code", "agent-skills", "macos", "linux", "wsl2", "secure-mcp-tunnel", "local-first", "privacy"]
 }

@@ -1,6 +1,6 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync,readFileSync} from 'node:fs';import {tmpdir} from 'node:os';import {join} from 'node:path';
-import {daemonFailureDecision} from '../runtime/daemon-failure.mjs';
+import {daemonFailureDecision, fatalExitCode} from '../runtime/daemon-failure.mjs';
 test('browser crash recovery is bounded and never retries authentication/configuration failures',()=>{
  const dir=mkdtempSync(join(tmpdir(),'bob-restart-test-')),budgetPath=join(dir,'budget.json');
  try{
@@ -11,4 +11,17 @@ test('browser crash recovery is bounded and never retries authentication/configu
   assert.equal(JSON.parse(readFileSync(budgetPath)).times.length,2);
   assert.equal(daemonFailureDecision(error,{budgetPath,now:4000000}).restart,true);
  }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('network loss invites a throttled restart, setup failure never reports success', () => {
+  for (const error of [Error('net::ERR_NAME_NOT_RESOLVED at host'), Object.assign(Error('Navigation timeout of 60000 ms exceeded'), { name: 'TimeoutError' })]) {
+    const decision = daemonFailureDecision(error);
+    assert.equal(decision.reason, 'temporary_network_failure');
+    assert.equal(fatalExitCode({ decision }), 75);
+    assert.equal(fatalExitCode({ setupMode: true, decision }), 1);
+    assert.equal(fatalExitCode({ shuttingDown: true, decision }), 0);
+  }
+  const decision = daemonFailureDecision(Error('authentication required'));
+  assert.equal(decision.restart, false);
+  assert.equal(fatalExitCode({ setupMode: true, decision }), 1);
 });

@@ -3,6 +3,13 @@ import { App, applyDocumentTheme, applyHostStyleVariables } from "@modelcontextp
 const UI_CONNECT = "whatsapp_ui_connect";
 const UI_DISCONNECT = "whatsapp_ui_disconnect";
 const UI_SESSION_MAX_LENGTH = 512;
+const KNOWN_HTTP_ERRORS = Object.freeze({
+  WHATSAPP_MEDIA_SEND_UNAVAILABLE: "Der PDF-/Medienversand ist mit der aktuellen WhatsApp-Web-Version nicht kompatibel.",
+});
+
+export class WhatsAppTransportError extends Error {
+  constructor(code, message) { super(message); this.name = "WhatsAppTransportError"; this.code = code; }
+}
 
 export function isUiSessionRequired(documentLike = document) {
   return documentLike.querySelector('meta[name="whatsapp-ui-session"]')?.content === "required";
@@ -39,16 +46,21 @@ export async function connectTransport({ createApp = (info) => new App(info) } =
           headers: { "content-type": "application/json", "x-whatsapp-csrf": csrf },
           body: JSON.stringify({ name, arguments: args }),
         });
-        if (!response.ok) throw new Error(response.status === 401 || response.status === 403
-          ? "Die lokale Sitzung ist abgelaufen. Bitte die Oberfläche neu öffnen."
-          : "Der lokale Dienst ist nicht erreichbar. Bitte den Verbindungsstatus prüfen.");
+        if (!response.ok) {
+          if (response.status === 401 || response.status === 403) throw new Error("Die lokale Sitzung ist abgelaufen. Bitte die Oberfläche neu öffnen.");
+          let failure;
+          try { failure = await response.json(); } catch {}
+          const code = failure?.error?.code;
+          if (response.status === 409 && Object.hasOwn(KNOWN_HTTP_ERRORS, code)) throw new WhatsAppTransportError(code, KNOWN_HTTP_ERRORS[code]);
+          throw new Error("Der lokale Dienst ist nicht erreichbar. Bitte den Verbindungsstatus prüfen.");
+        }
         return unwrap(await response.json());
       },
       async share(text) { await navigator.clipboard.writeText(text); },
       close() {},
     };
   }
-  const app = createApp({ name: "WhatsApp Assistant", version: "0.3.1" });
+  const app = createApp({ name: "WhatsApp Assistant", version: "0.4.0" });
   // Host tool-result metadata is deliberately never forwarded into model context.
   app.ontoolresult = () => {};
   const theme = (context) => {

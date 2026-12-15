@@ -20,6 +20,30 @@ test("attachment chunks are ordered, bounded, and hashable in memory", () => {
   assert.throws(() => store.consume({ owner_token: owner, upload_id: started.upload_id }), /unavailable/);
 });
 
+test("media incompatibility logs only an allowlisted guard code", async () => {
+  const logs = [];
+  const client = {
+    getConnectionState: async () => "CONNECTED",
+    getHostNumber: async () => "491234567890@c.us",
+    pup: async (_projection, input) => {
+      if (input.operation === "resolveChat") return { id: "111@c.us", formattedTitle: "Alice", isGroup: false, canSend: true };
+      if (input.operation === "sendExistingAttachment") return { status: "send_unavailable", reason: "upload_url_missing", fields: { direct_path: true } };
+      throw new Error(`unexpected ${input.operation}`);
+    },
+  };
+  const service = createWhatsAppService({ client, logger: (event) => logs.push(event),
+    randomUUID: (() => { let i = 0; return () => `upload_diagnosticabcdefghijklmnopqrstuvwxyz${String(++i).padStart(3, "0")}`; })() });
+  const token = "token_diagnosticabcdefghijklmnopqrstuvwxyz";
+  const begun = await service.dispatch("beginAttachment", { owner_token: token, name: "x.pdf", mime: "application/pdf", size: 1 });
+  await service.dispatch("appendAttachment", { owner_token: token, upload_id: begun.upload_id, offset: 0, data: b64("x") });
+  const prepared = await service.dispatch("prepareAttachment", { owner_token: token, upload_id: begun.upload_id, chat_id: "111@c.us", text: "private caption" });
+  await assert.rejects(service.dispatch("sendPrepared", { approval_id: prepared.approval_id }), /media sending is unavailable/);
+  const failure = logs.find((event) => event.operation === "sendPrepared" && event.success === false);
+  assert.equal(failure.media_diagnostic, "upload_url_missing");
+  assert.equal(JSON.stringify(failure).includes("private caption"), false);
+  assert.equal("fields" in failure, false);
+});
+
 test("strict base64 and declared size prevent oversized or malformed uploads", () => {
   const store = new AttachmentStore({ randomId: () => "upload_abcdefghijklmnopqrstuvwxyz0123" });
   const started = store.begin({ owner_token: owner, name: "x.bin", mime: "application/octet-stream", size: 1 });

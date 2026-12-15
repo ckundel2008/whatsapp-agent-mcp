@@ -1,3 +1,4 @@
+import { isBobGroupId } from "./host-paths.mjs";
 import { groupMembersProjection } from './bob-group-members.mjs';
 import { verifyBobSelfChat } from "./bob-self-chat.mjs";
 import { createHash, randomBytes, randomUUID as nodeRandomUUID } from "node:crypto";
@@ -214,6 +215,7 @@ export async function sendExistingTextProjection({
   expectedAccountId,
   body,
   bobGroupOnly = false,
+  pinnedBobGroup = null,
   replyToMessageId = null,
 }) {
   if (operation !== "sendExistingText") throw new Error("Unsupported fixed browser projection.");
@@ -241,7 +243,7 @@ export async function sendExistingTextProjection({
 
   let bobMetadata;
   if(bobGroupOnly){
-    if(targetChatId!=='120363000000000000@g.us'||!isGroup)return {status:'identity_changed'};
+    if(!pinnedBobGroup || targetChatId !== pinnedBobGroup || !isGroup)return {status:'identity_changed'};
     const collection=root.require?.('WAWebGroupMetadataCollection');
     if(typeof collection?.find!=='function')return {status:'identity_changed'};
     const cached=collection.get?.(targetChatId);if(cached)cached.stale=true;
@@ -429,7 +431,7 @@ export async function sendExistingAttachmentProjection({ operation, targetChatId
     || typeof rawPrep?.prepRawMedia !== "function" || typeof OpaqueData?.createFromData !== "function"
     || typeof storage?.getOrCreateMediaObject !== "function" || typeof types?.msgToMediaType !== "function"
     || typeof uploader?.uploadMedia !== "function" || typeof dataUrl !== "string"
-    || !dataUrl.startsWith(`data:${mime};base64,`)) return { status: "send_unavailable" };
+    || !dataUrl.startsWith(`data:${mime};base64,`)) return { status: "send_unavailable", reason: "required_module_unavailable" };
   const binary = root.atob(dataUrl.slice(dataUrl.indexOf(",") + 1));
   const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
   const file = new root.File([bytes], name, { type: mime });
@@ -439,7 +441,7 @@ export async function sendExistingAttachmentProjection({ operation, targetChatId
   const prep = rawPrep.prepRawMedia(opaque, { asDocument: !isRaster, asSticker: false, asGif: false, isPtt: false });
   const media = await prep.waitForPrep();
   if (!unchanged()) return { status: "identity_changed" };
-  if (!media?.filehash || (!isRaster && media.type !== "document")) return { status: "send_unavailable" };
+  if (!media?.filehash || (!isRaster && media.type !== "document")) return { status: "send_unavailable", reason: "prepared_media_invalid" };
   const mediaObject = storage.getOrCreateMediaObject(media.filehash);
   if (!(media.mediaBlob instanceof OpaqueData)) media.mediaBlob = await OpaqueData.createFromData(media.mediaBlob, media.mediaBlob.type);
   media.renderableUrl = media.mediaBlob.url();
@@ -454,8 +456,18 @@ export async function sendExistingAttachmentProjection({ operation, targetChatId
   const uploaded = await uploader.uploadMedia({ mimetype: media.mimetype, mediaObject, mediaType: types.msgToMediaType({ type: media.type, isGif: media.isGif, isNewsletter: false }) });
   if (!unchanged()) return { status: "identity_changed" };
   const entry = uploaded?.mediaEntry;
-  if (!entry?.mmsUrl || !entry?.mediaKey) return { status: "send_unavailable" };
-  media.set({ clientUrl: entry.mmsUrl, deprecatedMms3Url: entry.deprecatedMms3Url, directPath: entry.directPath,
+  if (!entry) return { status: "send_unavailable", reason: "upload_entry_missing" };
+  const clientUrl = [entry.mmsUrl, entry.staticUrl, entry.deprecatedMms3Url]
+    .find(url => typeof url === "string" && url.trim().length > 0);
+  if (!clientUrl) return { status: "send_unavailable", reason: "upload_url_missing", fields: {
+    mms_url: typeof entry.mmsUrl === "string" && entry.mmsUrl.length > 0,
+    static_url: typeof entry.staticUrl === "string" && entry.staticUrl.length > 0,
+    deprecated_mms3_url: typeof entry.deprecatedMms3Url === "string" && entry.deprecatedMms3Url.length > 0,
+    direct_path: typeof entry.directPath === "string" && entry.directPath.length > 0,
+    media_key: !!entry.mediaKey,
+  } };
+  if (!entry.mediaKey) return { status: "send_unavailable", reason: "upload_key_missing" };
+  media.set({ clientUrl, deprecatedMms3Url: entry.deprecatedMms3Url, directPath: entry.directPath,
     mediaKey: entry.mediaKey, mediaKeyTimestamp: entry.mediaKeyTimestamp, filehash: mediaObject.filehash,
     encFilehash: entry.encFilehash, uploadhash: entry.uploadHash, size: mediaObject.size,
     streamingSidecar: entry.sidecar, firstFrameSidecar: entry.firstFrameSidecar, mediaHandle: null });
@@ -466,9 +478,9 @@ export async function sendExistingAttachmentProjection({ operation, targetChatId
   const stanza = await msgKey.newId();
   if (!unchanged()) return { status: "identity_changed" };
   const key = new MsgKey({ from, to: chat.id, id: stanza, participant, selfDir: "out" });
-  const keyText = (value) => typeof value === "string" ? value : value?._serialized || (typeof value?.toString === "function" ? String(value) : "");
+  const keyText = (value) => typeof value === "string" ? value : value?._serialized || (typeof value?.$1 === "string" && value.$1) || (typeof value?.toString === "function" ? String(value) : "");
   const expectedId = keyText(key);
-  if (!/^true_/.test(expectedId) || expectedId.length < 10) return { status: "send_unavailable" };
+  if (!/^true_/.test(expectedId) || expectedId.length < 10) return { status: "send_unavailable", reason: "message_key_invalid" };
   const message = { ...get("WAWebGetEphemeralFieldsMsgActionsUtils")?.getEphemeralFields?.(chat), ...media.toJSON(),
     id: key, ack: 0, from, to: chat.id, local: true, self: "out", t: Math.floor(Date.now() / 1000), isNewMsg: true,
     type: media.type, body: media.preview || "", caption, filename: name };
@@ -519,8 +531,11 @@ export function createWhatsAppService({
   randomUUID = nodeRandomUUID,
   randomCapability = () => randomBytes(32).toString("base64url"),
   automationPolicy = null,
+  bobGroupId = null,
 } = {}) {
   if (!client) throw new Error("client is required.");
+  if (bobGroupId !== null && !isBobGroupId(bobGroupId)) throw new Error("Invalid Bob group binding.");
+  const isPinnedGroup = id => bobGroupId !== null && id === bobGroupId;
 
   const approvals = new Map();
   const sendReservations = [];
@@ -851,7 +866,7 @@ export function createWhatsAppService({
   const handlers = {
     async verifyBobReplyTarget(params){
       checkedObject(params,['chat_id','message_id'],'verifyBobReplyTarget');
-      if(params.chat_id!=='120363000000000000@g.us'||typeof params.message_id!=='string'||!params.message_id)throw new Error('BOB_GROUP_OUT_OF_SCOPE');
+      if(!isPinnedGroup(params.chat_id)||typeof params.message_id!=='string'||!params.message_id)throw new Error('BOB_GROUP_OUT_OF_SCOPE');
       await requireConnected();
       return client.pup(({chatId,messageId})=>{
         const root=globalThis.window||globalThis,chat=root.Store?.Chat?.get?.(chatId),prefs=root.require?.('WAWebUserPrefsMeUser');
@@ -869,7 +884,7 @@ export function createWhatsAppService({
     },
     async downloadBobVoice(params){
       checkedObject(params,['chat_id','message_id'],'downloadBobVoice');
-      if(params.chat_id!=='120363000000000000@g.us'||typeof params.message_id!=='string'||!params.message_id)throw new Error('BOB_GROUP_OUT_OF_SCOPE');
+      if(!isPinnedGroup(params.chat_id)||typeof params.message_id!=='string'||!params.message_id)throw new Error('BOB_GROUP_OUT_OF_SCOPE');
       if((await handlers.verifyBobGroup({chat_id:params.chat_id})).verified!==true)throw new Error('BOB_GROUP_MEMBERSHIP_UNKNOWN');
       const account=await currentAccountId();
       const allowed=await client.pup(({chatId,messageId})=>{
@@ -888,7 +903,7 @@ export function createWhatsAppService({
     },
     async readBobGroupUnreadState(params){
       checkedObject(params,['chat_id'],'readBobGroupUnreadState');
-      if(params.chat_id!=='120363000000000000@g.us')throw new Error('BOB_GROUP_OUT_OF_SCOPE');
+      if(!isPinnedGroup(params.chat_id))throw new Error('BOB_GROUP_OUT_OF_SCOPE');
       if((await handlers.verifyBobGroup(params)).verified!==true)throw new Error('BOB_GROUP_MEMBERSHIP_UNKNOWN');
       return client.pup(({chatId})=>{
         const root=globalThis.window||globalThis,chat=root.Store?.Chat?.get?.(chatId);
@@ -898,7 +913,7 @@ export function createWhatsAppService({
     },
     async markBobGroupUnread(params){
       checkedObject(params,['chat_id','message_id'],'markBobGroupUnread');
-      if(params.chat_id!=='120363000000000000@g.us'||typeof params.message_id!=='string'||!params.message_id)throw new Error('BOB_GROUP_OUT_OF_SCOPE');
+      if(!isPinnedGroup(params.chat_id)||typeof params.message_id!=='string'||!params.message_id)throw new Error('BOB_GROUP_OUT_OF_SCOPE');
       if((await handlers.verifyBobGroup({chat_id:params.chat_id})).verified!==true)throw new Error('BOB_GROUP_MEMBERSHIP_UNKNOWN');
       const ownMessage=await client.pup(({chatId,messageId})=>{
         const root=globalThis.window||globalThis,chat=root.Store?.Chat?.get?.(chatId),prefs=root.require?.('WAWebUserPrefsMeUser');
@@ -916,7 +931,7 @@ export function createWhatsAppService({
     },
     async readBobGroupMessages(params) {
       checkedObject(params,['chat_id'],'readBobGroupMessages');
-      if(params.chat_id!=='120363000000000000@g.us')throw new Error('BOB_GROUP_OUT_OF_SCOPE');
+      if(!isPinnedGroup(params.chat_id))throw new Error('BOB_GROUP_OUT_OF_SCOPE');
       if((await handlers.verifyBobGroup(params)).verified!==true)throw new Error('BOB_GROUP_MEMBERSHIP_UNKNOWN');
       await resolveChat(params.chat_id);
       return client.pup(({chatId})=>{
@@ -937,7 +952,7 @@ export function createWhatsAppService({
     async sendBobGroupPrepared(params) {
       checkedObject(params,['approval_id','reply_to_message_id'],'sendBobGroupPrepared');
       const approval=approvals.get(params.approval_id);
-      if(!approval||approval.chatId!=='120363000000000000@g.us'||approval.uploadId)throw new Error('BOB_GROUP_OUT_OF_SCOPE');
+      if(!approval||!isPinnedGroup(approval.chatId)||approval.uploadId)throw new Error('BOB_GROUP_OUT_OF_SCOPE');
       if((await handlers.verifyBobGroup({chat_id:approval.chatId})).verified!==true)throw new Error('BOB_GROUP_MEMBERSHIP_UNKNOWN');
       if(params.reply_to_message_id!==undefined&&(typeof params.reply_to_message_id!=='string'||!params.reply_to_message_id))throw new Error('BOB_REPLY_ID_REQUIRED');
       approval.replyToMessageId=params.reply_to_message_id||null;
@@ -946,7 +961,7 @@ export function createWhatsAppService({
     },
     async verifyBobGroup(params) {
       checkedObject(params, ['chat_id'], 'verifyBobGroup');
-      if(params.chat_id !== '120363000000000000@g.us') throw new Error('BOB_GROUP_OUT_OF_SCOPE');
+      if(!isPinnedGroup(params.chat_id)) throw new Error('BOB_GROUP_OUT_OF_SCOPE');
       await requireConnected();
       const before = await currentAccountId();
       const members = await client.pup(groupMembersProjection, {chatId:params.chat_id});
@@ -1345,7 +1360,11 @@ export function createWhatsAppService({
           name: attachment.name, mime: attachment.mime, caption: approval.text,
         });
         if (result?.status === "identity_changed") throw new Error("Chat identity changed or account changed after approval; prepare the message again.");
-        if (result?.status === "send_unavailable") throw new Error("WhatsApp media sending is unavailable in the current web client.");
+        if (result?.status === "send_unavailable") {
+          const reason = ["required_module_unavailable", "prepared_media_invalid", "upload_entry_missing", "upload_url_missing", "upload_key_missing", "message_key_invalid"].includes(result?.reason)
+            ? result.reason : "unavailable";
+          throw Object.assign(new Error("WhatsApp media sending is unavailable in the current web client."), { mediaDiagnostic: reason });
+        }
         if (result?.status !== "sent" || typeof result?.message_id !== "string" || !result.message_id) throw new Error("WhatsApp did not confirm the attachment send operation.");
         return { sent: true, chat_id: approval.chatId, recipient: approval.chatTitle, message_id: result.message_id, attachment: approval.attachment };
       }
@@ -1357,6 +1376,7 @@ export function createWhatsAppService({
         expectedAccountId: approval.accountId,
         body: approval.text,
         bobGroupOnly: approval.bobGroupOnly === true,
+        ...(approval.bobGroupOnly ? { pinnedBobGroup: bobGroupId } : {}),
         replyToMessageId: approval.replyToMessageId || null,
       });
       if(result?.diagnostic)throw Object.assign(new Error('BOB_SEND_DIAGNOSTIC'),{bobDiagnostic:result.diagnostic});
@@ -1571,7 +1591,7 @@ export function createWhatsAppService({
         logger({ operation: method, duration_ms: Math.max(0, now() - startedAt), success: true });
         return result;
       } catch (error) {
-        logger({ operation: method, duration_ms: Math.max(0, now() - startedAt), success: false, error_code: error?.name || "Error", ...(error?.bobDiagnostic?{send_diagnostic:error.bobDiagnostic}:{}), error_property: String(error?.message||'').match(/(?:reading|setting) ['"]([A-Za-z_$][A-Za-z0-9_$]{0,60})['"]/)?.[1] || null, error_location: String(error?.stack||'').split('\n').slice(1,7).map(line=>line.match(/([A-Za-z0-9_-]+\.(?:js|mjs):\d+:\d+)/)?.[1]).filter(Boolean) });
+        logger({ operation: method, duration_ms: Math.max(0, now() - startedAt), success: false, error_code: error?.name || "Error", ...(error?.bobDiagnostic?{send_diagnostic:error.bobDiagnostic}:{}), ...(error?.mediaDiagnostic?{media_diagnostic:error.mediaDiagnostic}:{}), error_property: String(error?.message||'').match(/(?:reading|setting) ['"]([A-Za-z_$][A-Za-z0-9_$]{0,60})['"]/)?.[1] || null, error_location: String(error?.stack||'').split('\n').slice(1,7).map(line=>line.match(/([A-Za-z0-9_-]+\.(?:js|mjs):\d+:\d+)/)?.[1]).filter(Boolean) });
         throw error;
       }
     },

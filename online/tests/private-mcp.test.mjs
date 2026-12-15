@@ -8,17 +8,36 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { createPrivateMcpServer, startPrivateMcp } from "../private-mcp.mjs";
 import { createPrivateSendLedger } from "../private-send-ledger.mjs";
 
-const config = { allowedChatIds: ["chat-a"], expectedAccountFingerprint: "a".repeat(64) };
+const config = { allowImages: true, allowedChatIds: ["chat-a"], expectedAccountFingerprint: "a".repeat(64) };
 test("private MCP publishes scoped message and image read tools", async () => {
   const server = createPrivateMcpServer({ config, dispatch: async (method) => method === "uiStatus" ? { connected: true, state: "CONNECTED", account_fingerprint: "a".repeat(64) } : {} });
   const response = await server.handle({ jsonrpc: "2.0", id: 1, method: "tools/list" });
   assert.deepEqual(response.result.tools.map((tool) => tool.name), ["whatsapp_status", "whatsapp_list_chats", "whatsapp_read_messages", "whatsapp_read_image"]);
 });
 
+test("opt-in group status exposes counts only and keeps all state under the configured root", async t => {
+  const stateRoot = mkdtempSync(join(tmpdir(), "wa-group-status-"));
+  const bobChatId = "123-456@g.us";
+  const server = createPrivateMcpServer({
+    stateRoot, bobBootId: () => "synthetic-boot",
+    config: { allowedChatIds: [bobChatId], expectedAccountFingerprint: config.expectedAccountFingerprint, allowSending: true,
+      bobChatId, bobMode: "group", bobActivatedAt: 1, allowBobNotifications: true, allowBobVoice: true, bobVoiceSince: 1 },
+    dispatch: async method => {
+      assert.equal(method, "uiStatus");
+      return { connected: true, state: "CONNECTED", account_fingerprint: config.expectedAccountFingerprint, history: ["private-history"] };
+    },
+  });
+  t.after(() => { server.close(); rmSync(stateRoot, { recursive: true, force: true }); });
+  const reply = await server.handle({ jsonrpc: "2.0", id: 8, method: "tools/call", params: { name: "whatsapp_status", arguments: {} } });
+  assert.equal(reply.result.structuredContent.bob_group_safety.output_count, 0);
+  assert.equal(reply.result.structuredContent.bob_voice.ready, 0);
+  assert.doesNotMatch(JSON.stringify(reply), /@g\.us|private-history|account_fingerprint|author_id|message_id/);
+});
+
 test("private writes need explicit bound scope and publish only the two confirmed text actions", async () => {
   for (const invalid of [{ allowedChatIds: [], allowAllChats: true }, { ...config, allowSending: 'true' }, { allowedChatIds: [], allowSending: true }, { ...config, allowAllChats: true }]) assert.throws(() => createPrivateMcpServer({ config: invalid }));
   assert.throws(() => createPrivateMcpServer({ config: { ...config, allowSending: true } }), /durable/);
-  const server = createPrivateMcpServer({ config: { allowedChatIds: [], expectedAccountFingerprint: 'a'.repeat(64), allowAllChats: true, allowSending: true }, dispatch: async () => ({ connected: true, state: 'CONNECTED', account_fingerprint: 'a'.repeat(64) }) });
+  const server = createPrivateMcpServer({ config: { allowedChatIds: [], expectedAccountFingerprint: 'a'.repeat(64), allowAllChats: true, allowSending: true, allowImages: true }, dispatch: async () => ({ connected: true, state: 'CONNECTED', account_fingerprint: 'a'.repeat(64) }) });
   assert.deepEqual(server.tools.map(t => t.name), ['whatsapp_status', 'whatsapp_list_chats', 'whatsapp_read_messages', 'whatsapp_prepare_send', 'whatsapp_send_prepared', 'whatsapp_read_image']);
   const send = server.tools.find(t => t.name === 'whatsapp_send_prepared');
   assert.deepEqual(send.inputSchema.required, ['approval_id', 'confirmed']); assert.deepEqual(send.inputSchema.properties.confirmed.enum, [true]); assert.equal(send.annotations.destructiveHint, true);

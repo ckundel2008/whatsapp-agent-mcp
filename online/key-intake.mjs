@@ -1,3 +1,5 @@
+import { createInterface } from "node:readline/promises";
+import { Writable } from "node:stream";
 import { createServer } from "node:http";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { lstatSync, openSync, closeSync, writeFileSync, constants, existsSync, realpathSync } from "node:fs";
@@ -7,11 +9,51 @@ import { pathToFileURL } from "node:url";
 const equal = (a, b) => typeof a === "string" && typeof b === "string" && a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 const page = (content) => `<!doctype html><html lang="de"><meta charset="utf-8"><title>WhatsApp Dot: Schlüssel privat speichern</title><body><h1>WhatsApp Dot</h1>${content}</body></html>`;
 
+function checkTarget(keyFile) {
+  if (typeof keyFile !== "string" || !isAbsolute(keyFile)) throw new Error("Absolute path required.");
+  const parent = lstatSync(dirname(keyFile));
+  if (!parent.isDirectory() || (parent.mode & 0o077) || parent.uid !== process.getuid() || existsSync(keyFile)) {
+    throw new Error("Private new key file required.");
+  }
+}
+
+export function storeRuntimeKey(keyFile, key) {
+  checkTarget(keyFile);
+  if (typeof key !== "string" || !/^sk-[A-Za-z0-9_-]{20,512}$/.test(key)) throw new Error("Invalid runtime key.");
+  const fd = openSync(keyFile, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+  try { writeFileSync(fd, key); } finally { closeSync(fd); }
+}
+
+async function terminalIntake(keyFile) {
+  checkTarget(keyFile);
+  if (!process.stdin.isTTY || !process.stderr.isTTY) throw new Error("Use a private terminal.");
+  // Readline switches the terminal to raw mode. Discard its echo, including
+  // redraws when the line is edited, and always restore the terminal on exit.
+  const muted = new Writable({ write(_chunk, _encoding, done) { done(); } });
+  const reader = createInterface({ input: process.stdin, output: muted, terminal: true, historySize: 0 });
+  const cancel = new AbortController();
+  const abort = () => cancel.abort();
+  reader.once("SIGINT", abort);
+  reader.once("close", abort);
+  process.once("SIGTERM", abort);
+  const timer = setTimeout(abort, 15 * 60_000);
+  try {
+    process.stderr.write("Private runtime key (hidden) → ");
+    const key = await reader.question("", { signal: cancel.signal });
+    storeRuntimeKey(keyFile, key.trim());
+  } finally {
+    clearTimeout(timer);
+    process.off("SIGTERM", abort);
+    reader.close();
+    process.stderr.write("\n");
+  }
+  process.stdout.write("Key saved locally.\n");
+}
+
 /** One-use, loopback-only credential handoff. Never returns or logs the submitted secret. */
 export async function startKeyIntake({ keyFile, timeoutMs = 15 * 60_000 } = {}) {
   if (typeof keyFile !== "string" || !isAbsolute(keyFile) || !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 15 * 60_000) throw new Error("Invalid intake configuration.");
-  const parent = lstatSync(dirname(keyFile));
-  if (!parent.isDirectory() || parent.isSymbolicLink() || (parent.mode & 0o077) || parent.uid !== process.getuid() || existsSync(keyFile)) throw new Error("Private new key file required.");
+  checkTarget(keyFile);
   const path = `/${randomBytes(24).toString("base64url")}`;
   const session = randomBytes(32).toString("hex"), csrf = randomBytes(32).toString("hex");
   let origin, saved = false, expired = false;
@@ -36,8 +78,7 @@ export async function startKeyIntake({ keyFile, timeoutMs = 15 * 60_000 } = {}) 
       const form = new URLSearchParams(Buffer.concat(chunks).toString("utf8"));
       const key = form.get("key")?.trim();
       if (saved || expired || form.getAll("key").length !== 1 || form.getAll("csrf").length !== 1 || [...form.keys()].some((k) => !["key", "csrf"].includes(k)) || !equal(form.get("csrf"), csrf) || typeof key !== "string" || !/^sk-[A-Za-z0-9_-]{20,512}$/.test(key)) { reply(400, "<p>Eingabe ungültig. Kein Schlüssel gespeichert.</p>"); return; }
-      const fd = openSync(keyFile, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
-      try { writeFileSync(fd, key); } finally { closeSync(fd); }
+      storeRuntimeKey(keyFile, key);
       saved = true;
       reply(200, "<p>Schlüssel privat gespeichert. Schließe jetzt den Schlüssel-Dialog bei OpenAI und sage Codex: „Schlüssel gespeichert“.</p>");
       clearTimeout(timer);
@@ -54,9 +95,12 @@ export async function startKeyIntake({ keyFile, timeoutMs = 15 * 60_000 } = {}) 
 }
 
 async function main() {
-  const index = process.argv.indexOf("--key-file");
-  if (index < 0 || !process.argv[index + 1]) throw new Error("Missing key file.");
-  const intake = await startKeyIntake({ keyFile: process.argv[index + 1] });
+  const args = process.argv.slice(2);
+  const terminal = args[0] === "--terminal";
+  if (terminal) args.shift();
+  if (args.length !== 2 || args[0] !== "--key-file") throw new Error("Missing key file.");
+  if (terminal) return terminalIntake(args[1]);
+  const intake = await startKeyIntake({ keyFile: args[1] });
   process.stdout.write(JSON.stringify({ local_key_input_url: intake.url, expires_in_minutes: 15 }) + "\n");
   process.once("SIGINT", intake.stop); process.once("SIGTERM", intake.stop);
 }

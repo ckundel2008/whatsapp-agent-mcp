@@ -1,9 +1,8 @@
-import { homedir } from "node:os";
+import { hostPaths } from "./host-paths.mjs";
 import path from "node:path";
 import { createAutomationPolicyStore } from "./automation-policy.mjs";
 
-const appRoot = process.env.WHATSAPP_ASSISTANT_HOME ||
-  path.join(homedir(), "Library", "Application Support", "WhatsApp Assistant");
+const { appRoot } = hostPaths();
 
 createAutomationPolicyStore({
   policyPath: path.join(appRoot, "automation-policy.json"),

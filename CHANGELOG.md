@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.0 — personal Dot on a Mac, server or PC (2026-12-16)
+
+- Added [German](docs/PRIVATE_DOT_CONNECTION.md) and [English](docs/DOT_SETUP.en.md)
+  setup requests, background services, profile changes and revocation.
+- Added an experimental Linux and WSL2 host, local QR pairing, an interactive
+  chat picker and a hidden terminal prompt for headless setup.
+- Added separate permissions for selected images and local German audio
+  transcription. Kept event processing opt-in and bound to a verified target.
+- Fixed incomplete Mac installs, connection recovery, WhatsApp Web media
+  compatibility and misleading error reporting when a send did not start.
+- Updated the frozen runtime, web and online dependencies and verification.
+  See [release notes](docs/RELEASE_NOTES.md) before upgrading an existing profile.
+
 ## 0.3.0 — preview candidate, local source preparation (2026-10-02)
 
 - Fixed incoming images using WhatsApp's current user-initiated media resolver

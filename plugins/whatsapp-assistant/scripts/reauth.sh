@@ -84,8 +84,8 @@ NEW_SESSION=true
 /bin/rm -f "$APP_ROOT/openwa.sock" "$APP_ROOT/.setup-complete"
 
 echo "Alte Sitzung gesichert unter: $BACKUP"
-echo "Bitte den neuen WhatsApp-QR-Code scannen."
-"$NODE_BIN" "$APP_ROOT/runtime/daemon.mjs" --setup
+echo "Den QR-Code nur lokal scannen. Alternativ $APP_ROOT/setup-qr.png öffnen."
+"$NODE_BIN" "$APP_ROOT/runtime/daemon.mjs" --setup --terminal-qr
 if [ ! -f "$APP_ROOT/.setup-complete" ]; then
   echo "Die Anmeldung wurde nicht als CONNECTED bestaetigt." >&2
   exit 1

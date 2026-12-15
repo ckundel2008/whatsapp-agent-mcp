@@ -12,6 +12,13 @@ const MAX_BODY_BYTES = 320 * 1024;
 const DEFAULT_SESSION_TTL_MS = 30 * 60 * 1000;
 const DEFAULT_MAX_SESSIONS = 128;
 const SESSION_COOKIE = "wa_ui_session";
+const KNOWN_DAEMON_ERRORS = Object.freeze({
+  "WhatsApp media sending is unavailable in the current web client.": {
+    status: 409,
+    code: "WHATSAPP_MEDIA_SEND_UNAVAILABLE",
+    message: "Der PDF-/Medienversand ist mit der aktuellen WhatsApp-Web-Version nicht kompatibel.",
+  },
+});
 
 export function parseUiPort(value = "8765") {
   if (!/^(0|[1-9][0-9]{0,4})$/.test(String(value))) throw new Error("WhatsApp UI port must be an integer from 0 to 65535.");
@@ -126,8 +133,12 @@ export function createUiServer({ daemonCall = callDaemon, html, htmlPath = fileU
       session.expiresAt = now() + sessionTtlMs;
       return send(response, 200, JSON.stringify(privateResult(data)), { "Content-Type": "application/json; charset=utf-8" });
     } catch (error) {
-      const status = Number.isInteger(error?.status) ? error.status : error?.code === "INVALID_UI_ARGUMENTS" ? 400 : 502;
-      return send(response, status, JSON.stringify({ content: [], structuredContent: { ok: false }, error: { code: status === 502 ? "WHATSAPP_UNAVAILABLE" : "INVALID_REQUEST", message: status === 502 ? "Local WhatsApp service is unavailable." : error.message } }), { "Content-Type": "application/json; charset=utf-8" });
+      const known = KNOWN_DAEMON_ERRORS[error?.message];
+      const status = known?.status ?? (Number.isInteger(error?.status) ? error.status : error?.code === "INVALID_UI_ARGUMENTS" ? 400 : 502);
+      const responseError = known || (status === 502
+        ? { code: "WHATSAPP_UNAVAILABLE", message: "Local WhatsApp service is unavailable." }
+        : { code: "INVALID_REQUEST", message: error.message });
+      return send(response, status, JSON.stringify({ content: [], structuredContent: { ok: false }, error: { code: responseError.code, message: responseError.message } }), { "Content-Type": "application/json; charset=utf-8" });
     }
   });
   server.uiSessions = sessions;

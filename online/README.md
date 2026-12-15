@@ -1,22 +1,19 @@
-# Online-Grundlage: Entwicklungspilot
+# WhatsApp für einen persönlichen Dot
 
-Diese erste Implementierung ergänzt die lokale Installation um einen separaten,
-rein lesenden HTTP-MCP-Adapter und eine ausgehende Geräte-Bridge. Sie ist lokal
-mit synthetischen Daten geprüft, aber **nicht öffentlich bereitgestellt**.
-Der bestehende lokale Dienst und seine sechs Modellwerkzeuge bleiben unverändert.
-[Nachweise und offene Abnahme](../docs/ONLINE_PILOT_ACCEPTANCE.md)
+**[Auftrag für den Dot und Einrichtung auf Deutsch](../docs/PRIVATE_DOT_CONNECTION.md)** · [English](../docs/DOT_SETUP.en.md) · [Betrieb und Rechte](../docs/DOT_OPERATIONS.md)
 
-Für den eigenen persönlichen Dot wird inzwischen der kürzere offizielle
-**Secure MCP Tunnel** vorbereitet: ein eigener stdio-Server ohne öffentliche
-Domain oder eigenen OAuth-Anbieter. Er ist standardmäßig rein lesend; explizite
-private Flags erlauben alle bestehenden Chats und den zweistufig bestätigten
-Textversand. Mit `allowUi: true` kann derselbe private Tunnel zusätzlich die
-MCP-App-Ressource und UI-only Aktionen freigeben; der Standard bleibt
-`allowUi: false`, damit bestehende Profile unverändert bleiben. Ein dauerhaftes
-privates Ledger sperrt unklare Zustellungen auch über Neustarts hinweg. Die
-öffentlichen HTTP-Werkzeuge bleiben rein lesend.
-[Privaten Dot verbinden](../docs/PRIVATE_DOT_CONNECTION.md)
-Die nachfolgende HTTP-/OAuth-Architektur bleibt der getrennte öffentliche Pilot.
+Für einen persönlichen Dot nutze den offiziellen OpenAI Secure MCP Tunnel.
+Der Client startet `private-mcp.mjs` über stdio auf dem WhatsApp-Rechner.
+`private-setup.mjs` bindet das Konto. Ohne weitere Auswahl ist nur der Status
+freigegeben. `private-tunnel.mjs` bereitet ein eigenes Profil vor und prüft
+es vor dem Start. `service-files.mjs` erstellt die passenden Dienstdateien.
+Für Linux und WSL2 gibt es den experimentellen Einstieg über `linux-host.mjs`.
+
+## Separater HTTP-Entwicklungspilot
+
+Die folgenden Abschnitte betreffen den separaten, lesenden HTTP-Adapter und
+seine ausgehende Geräte-Bridge. Für den privaten Dot kannst du sie überspringen.
+[Historischer Prüfstand](../docs/ONLINE_PILOT_ACCEPTANCE.md)
 
 ## Sofort ausführbare Demonstration
 
@@ -136,36 +133,13 @@ oder laufende Token-Introspektion. Bearer-Token werden spätestens nach ihrer
 maximal zehnminütigen Laufzeit ungültig. Ein gestohlenes Geräte-Credential muss
 zusätzlich durch Austausch des Hashes und Neustart widerrufen werden.
 
-## Dots-Pilot
+## Persönlicher Dot und HTTP-Pilot
 
-Dokumentiert ist, dass Dots unterstützte Plugins nutzen und lokale Work-/Codex-
-Aufgaben auf einem verbundenen persönlichen Rechner starten können. Der Rechner
-muss online und die ChatGPT-App geöffnet sein. Die lokale Codex-Verbindung
-allein gewährt Dots keinen Zugriff.
-[Computer und Apps](https://learn.chatgpt.com/docs/dots/computers-and-apps)
-
-Prüffolge für einen tatsächlich verfügbaren Dot:
-
-1. Im Dots-Profil den Rechnerzugriff selbst einrichten und Plugin-Berechtigungen
-   prüfen. Keine WhatsApp-Schlüssel oder QR-Codes an Dot übergeben.
-2. Zunächst nur den Verbindungsstatus durch eine lokale Aufgabe prüfen lassen.
-3. Genau einen selbst gewählten Chat freigeben. Ein begrenzter Leseauftrag:
-   „Lies höchstens zehn Textnachrichten aus dem ausgewählten Chat, fasse sie
-   zusammen und entwirf eine Antwort. Versende nichts. Melde unvollständige Historie.“
-4. Prüfen, dass das richtige Konto/Chat und die tatsächliche lokale Umgebung
-   verwendet werden. Ergebnis und Entwurf im Dot prüfen; keine bloße Tool-Annahme.
-5. Wiederholung nach Leerlauf; Offlinezustand und Wiederanlauf prüfen. Eine
-   erreichbare lokale WhatsApp-Verbindung beweist noch keine Dots-Unterstützung.
-
-Der neue Remote-Pilot ist bis zur HTTPS-/OAuth-Einrichtung kein Cloud-Plugin.
-Die synthetische Demo beweist Transport und Isolation, keine Live-Dots-Abnahme.
-Privater Handy-Dot-Status und private ChatGPT-Tunnelaufrufe für Suche, Lesen
-und Vorbereitung sind geprüft. Offen bleiben **HANDY_DOT_READ_NOT_RUN**,
-**PUBLIC_REMOTE_DOTS_NOT_RUN** und **REMOTE_OAUTH_LOGIN_NOT_RUN**.
-Am 3. Oktober 2026 bestätigt der Nutzer erfolgreichen Versand im persönlichen
-Betrieb. Der frühere Fehlversuch wurde nicht automatisch wiederholt; es gab
-keinen zusätzlichen Versand-/Zustellungscheck durch den Agenten.
-Siehe die [Pilot-Abnahme](../docs/ONLINE_PILOT_ACCEPTANCE.md).
+Für den persönlichen Dot gelten [Einrichtung und Statustest](../docs/PRIVATE_DOT_CONNECTION.md).
+Rechnerzugriff während der Einrichtung und Plugin-Zugriff für die spätere
+Abfrage sind getrennte Berechtigungen. Die frühere
+[Pilot-Abnahme](../docs/ONLINE_PILOT_ACCEPTANCE.md) beschreibt den damaligen
+Testumfang. Die HTTP-Demo belegt keine Abnahme im persönlichen Dot.
 
 ## Weitere Etappen
 

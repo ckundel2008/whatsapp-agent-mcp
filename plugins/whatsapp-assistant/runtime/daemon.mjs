@@ -1,9 +1,9 @@
-import {daemonFailureDecision} from './daemon-failure.mjs';
-import {createHash as qrHash} from 'node:crypto';
+import { daemonFailureDecision, fatalExitCode } from './daemon-failure.mjs';
+import { randomUUID } from "node:crypto";
 import {installWhatsAppNavigationDeadline} from './bob-browser-startup.mjs';
 import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createConnection, createServer } from "node:net";
-import { homedir } from "node:os";
+import { hostPaths, readBobGroupId } from "./host-paths.mjs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { createWhatsAppService } from "./service.mjs";
@@ -23,7 +23,7 @@ const puppeteerPackagePath = require.resolve("puppeteer-core/package.json", { pa
 const puppeteerCore = require(path.dirname(puppeteerPackagePath));
 const setupMode = process.argv.includes("--setup");
 let shuttingDown = false;
-const appRoot = process.env.WHATSAPP_ASSISTANT_HOME || path.join(homedir(), "Library", "Application Support", "WhatsApp Assistant");
+const { appRoot, logDir, chromePath } = hostPaths();
 const sessionDir = path.join(appRoot, "session");
 const socketPath = process.env.WHATSAPP_ASSISTANT_SOCKET || path.join(appRoot, "openwa.sock");
 const secretPath = process.env.WHATSAPP_ASSISTANT_SECRET_FILE || path.join(appRoot, "socket.secret");
@@ -31,17 +31,18 @@ const automationKeyPath = path.join(appRoot, "automation.hmac.key");
 const automationPolicyPath = path.join(appRoot, "automation-policy.json");
 const automationJournalPath = path.join(appRoot, "automation-deliveries.json");
 const setupProofPath = path.join(appRoot, ".setup-complete");
-const logDir = path.join(homedir(), "Library", "Logs", "WhatsApp Assistant");
 const logPath = path.join(logDir, "metadata.jsonl");
-const chromePath = process.env.WHATSAPP_ASSISTANT_CHROME || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 
 function installedChromeUserAgent() {
   const version = installedChromeVersion(chromePath);
-  return `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${version} Safari/537.36`;
+  const os = process.platform === "linux" ? "X11; Linux x86_64" : "Macintosh; Intel Mac OS X 10_15_7";
+  return `Mozilla/5.0 (${os}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${version} Safari/537.36`;
 }
 
 function secureDirectory(directory) {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const stat = lstatSync(directory);
+  if (!stat.isDirectory() || stat.uid !== process.getuid()) throw new Error("Unsafe local data directory.");
   chmodSync(directory, 0o700);
 }
 
@@ -142,7 +143,7 @@ async function main() {
   metadataLogger({ operation: setupMode ? "setup_start" : "daemon_start", success: true });
   const chromeUserAgent = installedChromeUserAgent();
   // OpenWA 4.76.0 only forwards config.customUserAgent in its Docker branch.
-  // Override its already-loaded default in memory so the pinned Mac runtime
+  // Override its already-loaded default in memory so the pinned runtime
   // uses the installed Chrome version without modifying the package on disk.
   openWaPuppeteerConfig.useragent = chromeUserAgent;
   // OpenWA builds a console-only issue URL by executing `npm -v`. The copied
@@ -165,15 +166,31 @@ async function main() {
   }
   if(setupMode){
     const {ev}=require(path.join(path.dirname(openWaPackagePath),'dist','controllers','events.js'));
-    let latestQrHash=null;
-    ev.on('qrData.whatsapp-assistant',(data)=>{if(typeof data==='string')latestQrHash=qrHash('sha256').update(data).digest('hex');});
+    const qrFile = path.join(appRoot, "setup-qr.png");
+    const temporary = qrFile + "." + randomUUID() + ".tmp";
+    const cleanQr = () => {
+      for (const file of [qrFile, temporary]) {
+        try { rmSync(file, { force: true }); } catch { /* No sensitive data in logs. */ }
+      }
+    };
+    cleanQr();
+    process.once("exit", cleanQr);
+    process.once("SIGINT", () => process.exit(130));
+    process.once("SIGTERM", () => process.exit(143));
+    if (process.argv.includes("--terminal-qr") && process.stdout.isTTY) {
+      const qr = createRequire(openWaPackagePath)("qrcode-terminal");
+      ev.on("qrData.whatsapp-assistant", data => {
+        if (typeof data === "string" && data.length > 50 && data.length < 4096) {
+          qr.generate(data, { small: true }, value => process.stdout.write(value + "\n"));
+        }
+      });
+    }
     ev.on('qr.whatsapp-assistant',(png)=>{
       if(typeof png!=='string'||!png.startsWith('data:image/png;base64,'))return;
       const bytes=Buffer.from(png.slice('data:image/png;base64,'.length),'base64');
       if(bytes.length<100||bytes.length>1024*1024)return;
-      const file=path.join(appRoot,'setup-qr.png'),temporary=file+'.tmp';
-      writeFileSync(temporary,bytes,{mode:0o600});renameSync(temporary,file);
-      writeFileSync(path.join(appRoot,'setup-qr-meta.json'),JSON.stringify({payload_hash:latestQrHash,generated_at:Date.now()}),{mode:0o600});
+      writeFileSync(temporary, bytes, { mode: 0o600, flag: "wx" });
+      renameSync(temporary, qrFile);
       metadataLogger({operation:'setup_qr_ready',success:true});
     });
   }
@@ -198,8 +215,8 @@ async function main() {
     authTimeout: setupMode ? 0 : 60,
     killProcessOnAuthTimeout: !setupMode,
     disableSpins: true,
-    logConsole: setupMode,
-    logConsoleErrors: setupMode,
+    logConsole: false,
+    logConsoleErrors: false,
     logFile: false,
     screenshotOnInitializationBrowserError: false,
     restartOnCrash: false,
@@ -228,7 +245,7 @@ async function main() {
     hmacKey: { path: automationKeyPath, encoding: "hex" },
   });
   automationPolicy.recoverAfterRestart();
-  const service = createWhatsAppService({ client, logger: metadataLogger, automationPolicy });
+  const service = createWhatsAppService({ client, logger: metadataLogger, automationPolicy, bobGroupId: readBobGroupId(appRoot) });
   const server = await startSocket(service, socketSecret);
   metadataLogger({ operation: "socket_ready", success: true });
 
@@ -247,7 +264,7 @@ async function main() {
 function handleFatal(operation,error){
  const decision=daemonFailureDecision(error,{budgetPath:path.join(appRoot,'restart-budget.json')});
  metadataLogger({operation,success:false,error_code:decision.errorCode,restart:decision.restart,reason:decision.reason,...(decision.method?{protocol_method:decision.method}:{})});
- process.exit(setupMode||shuttingDown?0:decision.exitCode);
+ process.exit(fatalExitCode({ setupMode, shuttingDown, decision }));
 }
 process.on("uncaughtException",error=>handleFatal("fatal",error));
 process.on("unhandledRejection",error=>handleFatal("fatal_rejection",error));

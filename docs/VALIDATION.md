@@ -1,4 +1,59 @@
-# Local validation — 2026-09-16
+# Validation
+
+## 0.4.0 · 2026-12-16
+
+The local Mac checks cover a clean web and online install, local and online
+Node suites, browser interactions against synthetic data, frozen runtime
+installation with pnpm 11.19.0 and verification of the installer's actual
+copy list in a separate directory. Run from the repository root with Node 24.
+
+```sh
+npm ci --prefix online --ignore-scripts --no-audit --no-fund
+npm ci --prefix plugins/whatsapp-assistant/web --ignore-scripts --no-audit --no-fund
+npm run ui:build
+npm test
+npm run online:test
+npm run online:demo
+npm run ui:test
+npm run check
+```
+
+The browser suite uses Chrome on macOS or the configured Playwright Chromium
+in CI. See [runtime dependency verification](DEPENDENCIES.md) for frozen
+installation and audits. Local listener tests need permission to open
+temporary Unix sockets and loopback ports.
+
+### Test a real tunnel client without WhatsApp
+
+Use the official [client release](https://github.com/openai/tunnel-client/releases/latest)
+for the current OS, verify its archive and pass the absolute executable path.
+
+```sh
+node online/tunnel-smoke.mjs "$(command -v tunnel-client)"
+```
+
+Tested with the official macOS arm64 client 0.0.23. The test creates a
+temporary home, a simulated WhatsApp socket and a dummy key. It uses the
+client's local development proxy and the MCP SDK to check discovery,
+readiness, status and denial of chat access. It does not enroll a tunnel,
+link a phone, use a real runtime key or contact a user conversation.
+
+### Scope of the live check
+
+A fresh status-only instance of the private adapter queried an already
+connected Mac WhatsApp service. Only `connected`, `state` and `read_only`
+were returned. No chat was opened, no message was sent and the running
+services and profiles were left in place. A separate local audio check
+used synthesized German speech with FFmpeg and whisper.cpp. It confirmed
+recognizable text and cleanup of the temporary audio files.
+
+Real Linux or WSL2 pairing, reboot recovery, message delivery and the whole
+path from a newly configured Dot remain host-specific acceptance steps.
+For a real setup, confirm local readiness and then call `whatsapp_status`
+in the desired Dot. See [English](DOT_SETUP.en.md) or
+[German](PRIVATE_DOT_CONNECTION.md).
+
+## Historical local validation — 2026-09-16
 
 Candidate: 0.2.0. Environment: macOS arm64, Node.js 22.13.0 / 24.20.0,
 pnpm 11.19.0. Node 22.13 was downloaded into the ignored validation directory

@@ -1,10 +1,9 @@
 import { readFileSync } from "node:fs";
 import net from "node:net";
-import { homedir } from "node:os";
+import { hostPaths } from "./host-paths.mjs";
 import path from "node:path";
 
-const appRoot = process.env.WHATSAPP_ASSISTANT_HOME ||
-  path.join(homedir(), "Library", "Application Support", "WhatsApp Assistant");
+const { appRoot } = hostPaths();
 const socketPath = process.env.WHATSAPP_ASSISTANT_SOCKET || path.join(appRoot, "openwa.sock");
 const secretPath = process.env.WHATSAPP_ASSISTANT_SECRET_FILE || path.join(appRoot, "socket.secret");
 const secret = readFileSync(secretPath, "utf8").trim();

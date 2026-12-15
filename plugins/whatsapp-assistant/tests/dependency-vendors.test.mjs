@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,6 +11,7 @@ const plugin = fileURLToPath(new URL("../", import.meta.url));
 const runtime = path.join(plugin, "runtime");
 const installer = readFileSync(path.join(plugin, "scripts/install.sh"), "utf8");
 const copyFragment = installer.slice(installer.indexOf("# Local security forks"), installer.indexOf('/usr/bin/install -m 600 "$PLUGIN_ROOT/runtime/service.mjs"'));
+const allCopies = installer.slice(installer.indexOf('/usr/bin/install -m 600 "$PLUGIN_ROOT/runtime/package.json"'), installer.indexOf('if [ ! -s "$APP_ROOT/socket.secret" ]'));
 
 function fixture(t) {
   const root = mkdtempSync(path.join(tmpdir(), "whatsapp vendor test "));
@@ -69,4 +70,30 @@ test("installer refuses a missing fork before dependency installation", (t) => {
   });
   assert.equal(result.status, 1);
   assert.match(result.stderr, /Gepatchte Laufzeitabhaengigkeit fehlt: braces/);
+});
+
+test("installer copies the runtime import graph and lockfile dependencies into a path with spaces", (t) => {
+  const { source, target } = fixture(t);
+  cpSync(runtime, path.join(source, "runtime"), {
+    recursive: true, filter: (entry) => !entry.split(path.sep).includes("node_modules"),
+  });
+  const result = spawnSync("/bin/sh", ["-eu", "-c", allCopies], {
+    env: { ...process.env, PLUGIN_ROOT: source, RUNTIME_DIR: target }, encoding: "utf8", timeout: 5000,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  for (const file of ["vendor/rimraf-literal/package.json", "vendor/rimraf-literal/index.cjs", "patches/chromium-bidi@0.11.0.patch"]) {
+    assert.deepEqual(readFileSync(path.join(target, file)), readFileSync(path.join(runtime, file)), file);
+  }
+  verifyVendoredDependencies(target);
+  for (const file of readdirSync(target).filter((name) => name.endsWith(".mjs"))) {
+    const text = readFileSync(path.join(target, file), "utf8");
+    for (const match of text.matchAll(/(?:\bfrom\s*|\bimport\s*\()\s*["'](\.[^"']+)["']/g)) {
+      assert.ok(existsSync(path.resolve(target, match[1])), `${file} imports missing ${match[1]}`);
+    }
+  }
+  const imports = ["service.mjs", "local-patches.mjs", "security.mjs", "automation-policy.mjs", "bob-browser-startup.mjs"];
+  const check = spawnSync(process.execPath, ["--input-type=module", "-e", 'for (const name of process.argv.slice(1)) await import(new URL(name, `file://${process.cwd()}/`));', ...imports.map((name) => `./${name}`)], {
+    cwd: target, encoding: "utf8", timeout: 5000,
+  });
+  assert.equal(check.status, 0, check.stderr);
 });

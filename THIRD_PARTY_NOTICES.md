@@ -1,11 +1,20 @@
 # Third-party notices
 
+Version 0.4.0 includes a compatibility patch for
+[Chromium BiDi](https://github.com/GoogleChromeLabs/chromium-bidi) 0.11.0
+(Apache-2.0). The patch updates Zod error access in its CJS and ESM builds.
+The literal-path removal adapter is project code using Node's filesystem API.
+The [OpenAI tunnel client](https://github.com/openai/tunnel-client),
+[FFmpeg](https://ffmpeg.org/) and [whisper.cpp](https://github.com/ggml-org/whisper.cpp)
+are separately installed tools. They and any model weights retain their
+own terms. Their binaries and weights are not bundled here.
+
 The repository contains its plugin/runtime source and a pinned dependency
 lockfile and three documented security forks, not node_modules, WhatsApp sessions,
 Chrome binaries or OpenWA source.
 Dependencies are downloaded separately during an explicitly approved install.
 
-Two repaired transitive runtime forks are included as source:
+Three repaired transitive runtime forks are included as source:
 
 - `braces` 3.0.3 by Jon Schlinkert, MIT. See [license](plugins/whatsapp-assistant/runtime/vendor/braces/LICENSE) and [provenance](plugins/whatsapp-assistant/runtime/vendor/braces/UPSTREAM.md).
 - `http-cache-semantics` 4.2.0 by Kornel Lesinski, BSD-2-Clause. See [license](plugins/whatsapp-assistant/runtime/vendor/http-cache-semantics/LICENSE) and [provenance](plugins/whatsapp-assistant/runtime/vendor/http-cache-semantics/UPSTREAM.md).

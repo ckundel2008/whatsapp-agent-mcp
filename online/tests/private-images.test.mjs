@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createPrivateMcpServer } from '../private-mcp.mjs';
 import { createPrivateImages, prepareImage, MAX_IMAGE_BYTES } from '../private-images.mjs';
 
-const config = { allowedChatIds: ['chat-a'], expectedAccountFingerprint: 'a'.repeat(64) };
+const config = { allowImages: true, allowedChatIds: ['chat-a'], expectedAccountFingerprint: 'a'.repeat(64) };
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII=', 'base64');
 const context = () => ({ deadline: Date.now() + 10000, checkDeadline() { if (Date.now() >= this.deadline) throw Error('deadline'); } });
 function fixture({ mime = 'image/png', size = png.length, mutateChunk = x => x, accountChanged = false } = {}) {
@@ -46,7 +46,11 @@ test('invalid chunks, non-images and account changes never return bytes and alwa
 test('image preparation preserves small images, rejects false mime and bounds converted images', async () => {
   assert.equal((await prepareImage(png, 'image/png', context())).bytes, png);
   await assert.rejects(prepareImage(png, 'image/jpeg', context()));
-  if (process.platform !== 'darwin') return;
+  if (process.platform !== 'darwin') {
+    await assert.rejects(prepareImage(Buffer.concat([png, Buffer.alloc(MAX_IMAGE_BYTES)]), 'image/png', context()), { code: 'IMAGE_TOO_LARGE' });
+    await assert.rejects(prepareImage(Buffer.from('GIF89a'), 'image/gif', context()), { code: 'UNSUPPORTED_IMAGE' });
+    return;
+  }
   // Padding keeps a decodable synthetic PNG while forcing the oversized path.
   const oversized = Buffer.concat([png, Buffer.alloc(MAX_IMAGE_BYTES)]);
   const image = await prepareImage(oversized, 'image/png', context());

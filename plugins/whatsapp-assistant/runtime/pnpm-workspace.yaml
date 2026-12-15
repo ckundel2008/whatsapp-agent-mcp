@@ -9,12 +9,16 @@ overrides:
   browserslist: 4.28.7
   baseline-browser-mapping: 2.11.0
   braces: file:vendor/braces
-  fast-uri: 3.1.8
-  engine.io: 6.6.10
+  body-parser: 1.20.9
+  cross-spawn@^6: 6.0.8
+  cross-spawn@^7: 7.1.1
+  fast-uri: 3.1.9
+  engine.io: 6.6.13
+  follow-redirects: 1.16.2
   file-type: 21.3.4
   got: 11.8.6
   http-cache-semantics: file:vendor/http-cache-semantics
-  ip-address: 10.7.1
+  ip-address: 10.7.4
   proxy-addr: 2.0.8
   source-map-js: 1.2.2
   sprintf-js: file:vendor/sprintf-js
@@ -27,12 +31,20 @@ overrides:
   parse-url: 8.1.0
   nanoid: 3.3.18
   postcss: 8.5.23
-  qs: 6.16.0
-  sanitize-html: 2.17.7
-  semver: 7.5.2
+  qs: 6.16.1
+  'patch-package>rimraf': file:vendor/rimraf-literal
+  'puppeteer-extra-plugin-user-data-dir>rimraf': file:vendor/rimraf-literal
+  sanitize-html: 2.18.1
+  semver: 7.8.6
   send: 0.19.0
   tmp: 0.2.7
+  terser: 5.51.3
   uuid: 11.1.1
+  ws@^8: 8.23.0
+  zod: 4.6.6
+
+patchedDependencies:
+  chromium-bidi@0.11.0: patches/chromium-bidi@0.11.0.patch
 
 allowBuilds:
   '@open-wa/wa-automate': false

@@ -1,10 +1,9 @@
 # Release and publication process
 
-`v0.3.1` is a local/private candidate, not a public plugin submission or release. The repository's historical `v0.2.0` source release remains separate. No command in this document publishes source, creates a GitHub release, hosts an endpoint, submits a plugin, links a WhatsApp account, restarts a service, or sends a message.
-
-The current GitHub source-update scope and fresh checks are recorded in
-[GITHUB_UPDATE](GITHUB_UPDATE.md). Source publication is separate from successful
-live delivery and public plugin-directory acceptance.
+Version `0.4.0` is distributed as GitHub source. See the [release notes](RELEASE_NOTES.md)
+and [validation record](VALIDATION.md). Historical [0.3.0 source notes](GITHUB_UPDATE.md)
+and the tagged `v0.2.0` release describe earlier versions. A source update,
+a live account deployment and a public plugin-directory submission are separate.
 
 ## Local candidate verification
 
@@ -18,7 +17,12 @@ node release/prepare-submission.mjs
 Then run the project checks appropriate to the changed scope:
 
 ```sh
+npm ci --prefix online --ignore-scripts --no-audit --no-fund
+npm ci --prefix plugins/whatsapp-assistant/web --ignore-scripts --no-audit --no-fund
 node --test plugins/whatsapp-assistant/tests/*.test.mjs
+npm run online:test
+npm run online:demo
+npm run ui:build
 npm run ui:test
 node scripts/check-release.mjs --publish
 ```

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHmac} from 'node:crypto';
-import {mkdtempSync,rmSync} from 'node:fs';
+import {mkdtempSync,rmSync,writeFileSync,readFileSync,existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createBobBridge,publicAddress,signHeaders,callbackUrl} from '../bob-bridge.mjs';
@@ -13,6 +13,7 @@ function fixture() {
   const deliveries=[];
   const dispatch=async(method,args)=>{
     if(method==='uiStatus') return {connected,account_fingerprint:config.expectedAccountFingerprint};
+    if(method==='verifyBobSelfChat') return {verified:args.chat_id===config.bobChatId};
     if(method==='readMessages') return {chat:{chat_id:config.bobChatId},messages};
     if(method==='prepareSend') return {chat_id:args.chat_id,text:args.text,approval_id:'prep',expires_at:new Date(now+5000).toISOString()};
     if(method==='sendPrepared') {sends++;if(unknown)throw Error('unknown');return {sent:true,chat_id:config.bobChatId,message_id:'reply'};}
@@ -83,8 +84,8 @@ test('MCP discovery publishes event and reply only when explicitly configured',a
 
 test('overlapping poll ticks coalesce instead of building a backlog; trace separates receipt from processing',async()=>{
  const directory=mkdtempSync(join(tmpdir(),'bob-coalesce-'));let bridge;try{let release,reads=0,now=2000;const config={bobChatId:'120363000000000000@g.us',bobMode:'group',bobActivatedAt:1,expectedAccountFingerprint:'a'.repeat(64)};
- const groupIo={ingressBlocked:()=>false,reconcile:async()=>({}),outgoingIds:()=>new Set(),messages:async()=>{reads++;await new Promise(r=>release=r);return {chat:{chat_id:config.bobChatId},messages:[{message_id:'own-new',type:'chat',from_me:true,authenticated_author:true,author_id:'own@lid',quoted:false,text:'SENTINEL_DO_NOT_LOG_BODY',timestamp:new Date(3000).toISOString()}]}}};
- bridge=createBobBridge({config,directory,groupIo,now:()=>now,dispatch:async()=>({connected:true,account_fingerprint:config.expectedAccountFingerprint}),deliver:async(sub,p)=>p.type==='verification'?{status:200,body:{challenge:p.challenge}}:{status:202}});
+ const groupIo={verify:async()=>{},ingressBlocked:()=>false,reconcile:async()=>({}),outgoingIds:()=>new Set(),messages:async()=>{reads++;await new Promise(r=>release=r);return {chat:{chat_id:config.bobChatId},messages:[{message_id:'own-new',type:'chat',from_me:true,authenticated_author:true,author_id:'own@lid',quoted:false,text:'SENTINEL_DO_NOT_LOG_BODY',timestamp:new Date(3000).toISOString()}]}}};
+ bridge=createBobBridge({config,directory,groupIo,bootId:()=> "test-boot",now:()=>now,dispatch:async()=>({connected:true,account_fingerprint:config.expectedAccountFingerprint}),deliver:async(sub,p)=>p.type==='verification'?{status:200,body:{challenge:p.challenge}}:{status:202}});
  await bridge.handle('events/subscribe',{name:'whatsapp.bob_message',arguments:{chat_id:config.bobChatId},delivery:{mode:'webhook',url:'https://example.com/events',secret:'whsec_'+Buffer.alloc(32,1).toString('base64')}});now=4000;
  const a=bridge.poll(),b=bridge.poll(),c=bridge.poll();await new Promise(r=>setImmediate(r));assert.equal(reads,1);release();await Promise.all([a,b,c]);
  const fs=await import('node:fs');const log=fs.readFileSync(join(directory,'events.jsonl'),'utf8');assert.doesNotMatch(log,/SENTINEL_DO_NOT_LOG_BODY|https:\/\/example\.com\/events|whsec_/);const events=log.trim().split('\n').map(JSON.parse);assert.deepEqual(events.map(e=>e.stage),['subscription_created','queued','callback_started','callback_finished']);assert.equal(events[0].event_name,'whatsapp.bob_message');assert.deepEqual(events[0].arguments,{chat_id:config.bobChatId});assert.match(events[0].expires_at,/Z$/);assert.match(events[0].callback_url_sha256,/^[a-f0-9]{64}$/);assert.match(events[0].signing_secret_sha256,/^[a-f0-9]{64}$/);assert.equal(events[0].retry_attempts_preserved,0);assert.equal(events[2].payload_bytes>0,true);assert.match(events[2].payload_sha256,/^[a-f0-9]{64}$/);assert.deepEqual(events[2].data_keys,['authenticated_author','author_id','chat_id','message_id','text','timestamp']);assert.equal(events[3].http_status,202);assert.equal(events[3].application_receipt_confirmed,false);
@@ -103,4 +104,75 @@ test('callback retries stop after the finite cap',async()=>{
  try{f.bridge.stop();b=createBobBridge({config,directory:f.directory,dispatch:f.dispatch,deliver,now:()=>now});await b.handle('events/subscribe',f.params);f.setMessages([{message_id:'bounded-retry-request',from_me:true,type:'chat',text:'Bob retry',timestamp:new Date(100500).toISOString()}]);
  for(let i=0;i<64;i++){now=101000+i*61000;await b.poll();}assert.equal(attempts,64);now+=61000;await b.poll();await b.poll();assert.equal(attempts,64);const fs=await import('node:fs');const events=fs.readFileSync(join(f.directory,'events.jsonl'),'utf8').trim().split('\n').map(JSON.parse);assert.equal(events.filter(event=>event.stage==='callback_abandoned').length,1);
  }finally{b?.stop();f.close();}
+});
+
+test('explicit non-expiring subscriptions survive restart and still enforce unsubscribe',async()=>{
+  const f=fixture();let restarted;try {
+    const result=await f.bridge.handle('events/subscribe',{...f.params,ttlMs:null});
+    assert.equal(result.refreshBefore,null);f.bridge.stop();f.setNow(100000+3*86400000);
+    restarted=createBobBridge({config,directory:f.directory,dispatch:f.dispatch,deliver:f.deliver,now:()=>100000+3*86400000});
+    f.setMessages([{message_id:'new',from_me:true,type:'chat',text:'Bob new',timestamp:new Date(100000+3*86400000-500).toISOString()}]);
+    await restarted.poll();assert.equal(f.deliveries.filter(x=>x.eventId).length,1);
+    assert.equal((await restarted.reply({message_id:'new',text:'OK'})).sent,true);
+    await restarted.handle('events/unsubscribe',f.params);
+    await assert.rejects(restarted.reply({message_id:'new',text:'OK'}));
+  } finally {restarted?.stop();f.close();}
+});
+test('finite leases expire; renewal does not replay messages from the interruption',async()=>{
+  const f=fixture();try {
+    const first=await f.bridge.handle('events/subscribe',{...f.params,ttlMs:1000});
+    f.setNow(102000);f.setMessages([{message_id:'missed',from_me:true,type:'chat',text:'Bob old',timestamp:new Date(101500).toISOString()}]);
+    await f.bridge.poll();assert.equal(f.deliveries.filter(x=>x.eventId).length,0);
+    const renewed=await f.bridge.handle('events/subscribe',{...f.params,ttlMs:null});
+    assert.equal(renewed.id,first.id);await f.bridge.poll();assert.equal(f.deliveries.filter(x=>x.eventId).length,0);
+    f.setNow(103000);f.setMessages([{message_id:'fresh',from_me:true,type:'chat',text:'Bob fresh',timestamp:new Date(102500).toISOString()}]);
+    await f.bridge.poll();assert.equal(f.deliveries.filter(x=>x.eventId).length,1);
+  } finally {f.close();}
+});
+test('omitted lifetime remains finite and invalid lifetimes are rejected',async()=>{
+  const f=fixture();try {
+    assert.equal((await f.bridge.handle('events/subscribe',f.params)).refreshBefore,new Date(100000+86400000).toISOString());
+    for(const ttlMs of [0,-1,999,1.5,'forever',Infinity]) await assert.rejects(f.bridge.handle('events/subscribe',{...f.params,ttlMs}));
+  } finally {f.close();}
+});
+test('a previous boot worker PID cannot block startup; current boot duplicates remain blocked',()=>{
+  const directory=mkdtempSync(join(tmpdir(),'bob-boot-'));let bridge;
+  const groupConfig={bobChatId:'123456789-123456789@g.us',bobMode:'group',bobActivatedAt:1,expectedAccountFingerprint:'a'.repeat(64)};
+  const options={config:groupConfig,directory,groupIo:{},dispatch:async()=>({connected:true,account_fingerprint:groupConfig.expectedAccountFingerprint}),bootId:()=> 'current-boot'};
+  const file=join(directory,'worker.json');
+  try {
+    // The stale PID deliberately belongs to a live unrelated process after reboot.
+    writeFileSync(file,JSON.stringify({pid:process.pid,token:'old',bootId:'previous-boot'}),{mode:0o600});
+    bridge=createBobBridge(options);assert.equal(JSON.parse(readFileSync(file)).bootId,'current-boot');
+    assert.throws(()=>createBobBridge(options),e=>e.reason==='worker_already_running');
+    bridge.stop();assert.equal(existsSync(file),false);
+    // Migration never overrides a live legacy worker whose boot is unknown.
+    writeFileSync(file,JSON.stringify({pid:process.pid,token:'legacy'}),{mode:0o600});
+    assert.throws(()=>createBobBridge(options),e=>e.reason==='worker_already_running');
+  } finally {bridge?.stop();rmSync(directory,{recursive:true,force:true});}
+});
+
+test('a configured direct chat must really be the linked self-chat, even before subscription', async () => {
+  const f = fixture();
+  const wrong = { ...config, bobChatId: '321@lid', allowedChatIds: ['321@lid'] };
+  const b = createBobBridge({ config: wrong, directory: f.directory, dispatch: f.dispatch, deliver: f.deliver });
+  try {
+    await assert.rejects(b.handle('events/subscribe', { ...f.params, arguments: { chat_id: wrong.bobChatId } }),
+      e => e.reason === 'self_chat_not_verified');
+    assert.equal(f.deliveries.length, 0);
+    assert.equal(f.sends, 0);
+  } finally { b.stop(); f.close(); }
+});
+
+test('expired subscriptions free slots and revocation also works offline', async () => {
+  const f = fixture();
+  const params = i => ({ ...f.params, ttlMs: 1000, delivery: { ...f.params.delivery, url: 'https://receiver.example/events/' + i } });
+  try {
+    for (let i = 0; i < 8; i++) await f.bridge.handle('events/subscribe', params(i));
+    await assert.rejects(f.bridge.handle('events/subscribe', params(8)), e => e.reason === 'subscription_limit');
+    f.setNow(102000);
+    await f.bridge.handle('events/subscribe', params(8));
+    f.disconnect();
+    assert.deepEqual(await f.bridge.handle('events/unsubscribe', params(8)), {});
+  } finally { f.close(); }
 });

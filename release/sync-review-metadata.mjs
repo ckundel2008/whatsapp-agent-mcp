@@ -8,7 +8,7 @@ const definition = JSON.parse(readFileSync(path.join(root, "release/submission.j
 const cases = Object.fromEntries(Object.entries(definition.test_cases).map(([kind, values]) => [kind, values.map(({ description, prompt, tools_triggered, expected_behavior }) => ({ description, prompt, tools_triggered: tools_triggered.join(", "), expected_behavior }))]));
 const review = { test_cases: cases, commerce: false };
 if (definition.reviewer_access.demo_recording_url) review.demo_recording_url = definition.reviewer_access.demo_recording_url;
-const releaseNotes = "0.3.1 private UI bridge: the bundled MCP App resource and UI-only actions are available only when allowUi is explicitly enabled; existing configurations remain UI-disabled by default. Text and file confirmations share durable account, recipient, content and file bindings. Native ChatGPT MCP App rendering and connected status were verified on 2026-10-08; native Codex rendering, native UI history/media/send and live media delivery remain unverified.";
+const releaseNotes = "0.4.0 adds a private Dot setup for macOS and an experimental Linux/WSL2 host, media opt-ins and fixes for installation, recovery and delivery handling. The local MCP App remains opt-in.";
 assert.ok(process.argv.length === 2 || (process.argv.length === 3 && process.argv[2] === "--write"), "Use --write to update reviewed metadata, otherwise check only.");
 for (const relative of ["plugins/whatsapp-assistant/plugin.json", "plugins/whatsapp-assistant/.codex-plugin/plugin.json"]) {
   const file = path.join(root, relative);

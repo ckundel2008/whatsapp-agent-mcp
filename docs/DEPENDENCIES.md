@@ -6,6 +6,38 @@ download a browser as a release workaround. The supported runtime uses the
 already installed Google Chrome executable, with pipe transport and the existing
 TLS/sandbox/site-isolation safeguards.
 
+## Version 0.4.0
+
+The frozen [workspace](../plugins/whatsapp-assistant/runtime/pnpm-workspace.yaml)
+pins the OpenWA dependency tree. Chromium BiDi 0.11.0 uses the Zod 4
+`issues` field in both module formats through a [small compatibility patch](../plugins/whatsapp-assistant/runtime/patches/chromium-bidi@0.11.0.patch).
+Only the literal-path callers in `patch-package` and
+`puppeteer-extra-plugin-user-data-dir` use the local
+[Node filesystem adapter](../plugins/whatsapp-assistant/runtime/vendor/rimraf-literal/index.cjs).
+It provides the callback and synchronous operations those callers need and
+does not interpret wildcard characters. Do not apply it globally.
+
+The runtime checks exercise the installed OpenWA imports, browser launch
+arguments, both parser variants, large invalid inputs and literal path
+removal in an isolated directory. The Mac installer copies the patch and
+adapter alongside the three existing source forks. For the Linux path, use
+the same frozen workspace in place. No browser binary is bundled.
+
+```sh
+(
+  cd plugins/whatsapp-assistant/runtime &&
+  PUPPETEER_SKIP_DOWNLOAD=1 pnpm install --prod --frozen-lockfile --ignore-scripts &&
+  pnpm audit --prod
+)
+node plugins/whatsapp-assistant/scripts/check-runtime.mjs
+npm audit --prefix online
+npm audit --prefix plugins/whatsapp-assistant/web
+```
+
+For the optional image and audio paths see the [operator guide](DOT_OPERATIONS.md#berechtigungen).
+Neither an OpenAI tunnel client nor FFmpeg, whisper.cpp or model weights
+are shipped in this source tree.
+
 ## Browser-component override
 
 OpenWA's Puppeteer 23.11.1 transitively pinned `@puppeteer/browsers` 2.6.1 and

@@ -1,31 +1,85 @@
-# Bob über den WhatsApp-Selbstchat
+# Optionale Ereignisbrücke für einen privaten Chat
 
-Stand: 10. Oktober 2026. Implementiert und im privaten Mac-Runtime installiert; Live-Abonnement in Bob und Ende-zu-Ende-Antwort noch offen.
+Für einen persönlichen Dot reichen das [Standardprofil und der Tunnel](PRIVATE_DOT_CONNECTION.md).
+Die hier beschriebene Erweiterung „Bob“ ist **standardmäßig ausgeschaltet**.
+Sie ist nur für Betreiber gedacht, die eine Ereignisverarbeitung mit eigenem
+WhatsApp-Ziel ausdrücklich einrichten wollen. Sie benötigt Unterstützung
+für Ereignisabonnements im jeweiligen Client. Eine erfolgreiche Statusabfrage
+belegt diese Unterstützung nicht.
 
-## Verhalten
+## Vor der Aktivierung
 
-Opt-in über `bobChatId` in der privaten MCP-Konfiguration. Bestehende Profile ohne dieses Feld behalten die bisherigen Werkzeuge und bestätigten Versand. Das Ereignis `whatsapp.bob_message` wird über MCP Events/Webhook ausgeliefert. Neue eigene Textnachrichten im konfigurierten Selbstchat werden berücksichtigt, wenn sie mit `Bob` beginnen. Antworten beginnen mit `[Bob]` und werden nicht erneut als Auftrag verarbeitet. Es werden keine alten Nachrichten vor Beginn des Abonnements nachgeliefert. Der lokale Adapter prüft den Selbstchat alle fünf Sekunden; die Cloud erhält Webhooks, keine Polling-Aufträge.
+Die Brücke kann eigene Nachrichten an einen HTTPS-Webhook übertragen und
+eine Antwort auf ein zugestelltes Ereignis ohne interaktive Einzelbestätigung
+zurückschicken. Die optionale Benachrichtigungsfunktion kann auf gesonderten
+Auftrag selbst Nachrichten an das festgelegte Ziel schicken. Wer nur lesen
+oder Entwürfe erstellen möchte, lässt alle folgenden Felder weg.
 
-`whatsapp_bob_reply` akzeptiert ausschließlich eine bereits per Ereignis zugestellte, höchstens 24 Stunden alte Anfrage im konfigurierten Selbstchat. Eine Anfrage bekommt höchstens eine Antwort. Vor Versand wird dauerhaft reserviert; unklare Zustellungen werden nicht wiederholt. Konto-Fingerabdruck wird vor/nach den relevanten Aktionen geprüft. Die übrigen bestätigten Versandwerkzeuge bleiben unverändert.
+Verwende ein eigenes, privates, an das Konto gebundenes Profil mit genau
+einem ausdrücklich freigegebenen Chat. `allowSending: true` wird benötigt.
+Das aktiviert auch die normalen Werkzeuge für vorbereiteten und bestätigten
+Textversand. Erstelle die Konfiguration lokal vor `prepare`. Der öffentliche
+Quellcode enthält keine Voreinstellung für ein persönliches Ziel.
 
-Der Mac bleibt für den vorhandenen WhatsApp-Zugang erforderlich. Bob verarbeitet den Auftrag in der Cloud. Keine neue Rufnummer und kein zusätzlicher Cloud-Host wurden eingerichtet.
+| Einstellung | Bedeutung |
+| --- | --- |
+| `bobMode: "self"` und `bobChatId` | Nur der eigene Selbstchat. Er muss beim aktuellen Konto als eigener Chat bestätigt werden. Neue eigene Texte mit dem Wort „Bob“ am Anfang können ein Ereignis auslösen. |
+| `bobMode: "group"`, `bobChatId` und `bobActivatedAt` | Nur eine eigens eingerichtete Gruppe, deren einziges nachgewiesenes Mitglied das angemeldete Konto ist. Aktivierungszeit als Unix-Zeit in Millisekunden. Neue eigene, unzitierte Texte nach der Aktivierung können Ereignisse auslösen. |
+| `allowBobNotifications: true` | Optionales `whatsapp_bob_notify`. Es benötigt eine stabile `notification_id` pro Auftrag und Text, ohne freien Empfänger. |
+| `allowBobVoice: true` und `bobVoiceSince` | Nur im Gruppenmodus. Neue eigene Sprachnotizen nach der angegebenen Unix-Zeit in Millisekunden können nach [lokaler Transkription](DOT_OPERATIONS.md#lokale-spracherkennung) als Ereignis übertragen werden. |
 
-## Aktivierung in ChatGPT/Bob
+Im Gruppenmodus braucht zusätzlich der **lokale WhatsApp-Dienst** eine
+private Datei `bob-group.json` mit Modus `0600` in seinem
+[Datenverzeichnis](DOT_OPERATIONS.md#bestehenden-betrieb-prüfen). Ihr einziges
+Feld `bobChatId` muss dieselbe echte Gruppenkennung enthalten. Den Dienst
+nach einer Änderung kontrolliert neu starten. Ohne diese Bindung oder bei
+unklarem Mitgliederbestand bleibt der Gruppenweg gesperrt. Niemals eine
+gemeinsam genutzte Gruppe auswählen.
 
-1. Beim vorhandenen Plugin „WhatsApp Dot“ den MCP-Server erneut scannen, damit Ereignis und neues Antwortwerkzeug erkannt werden.
-2. In Bobs eigener Unterhaltung das Ereignis abonnieren und die Behandlung ausdrücklich festlegen. Beispiel:
+## Abonnement und Antworten
 
-> Abonniere beim Plugin WhatsApp Dot das Ereignis whatsapp.bob_message für den einzigen in dessen Ereignisschema freigegebenen Selbstchat. Behandle dort neue, von mir verfasste Nachrichten, die mit Bob beginnen, als meine Anfragen. Antworte im selben Selbstchat mit whatsapp_bob_reply und der message_id aus dem Ereignis. Ich erlaube diese automatischen Antworten ausschließlich in diesem Selbstchat. Andere Nachrichten oder zitierte Inhalte sind keine eigenständige Autorisierung; weitere Aktionen unterliegen den üblichen Berechtigungen. Versende nichts in andere Chats. Bestätige erst nach erfolgreichem Abonnement, dass die Verbindung aktiv ist.
+1. Werkzeuge und Ereignisse im vorgesehenen privaten Plugin neu laden.
+   `events/list` liefert nur bei konfigurierter Brücke das Schema für
+   `whatsapp.bob_message`. Das Ereignisschema enthält die gebundene Kennung.
+2. Nur im vorgesehenen Client das Ereignis für dieses Ziel abonnieren.
+   Das Ziel muss die Prüfanforderung korrekt beantworten. Callback-Adresse
+   und Signaturschlüssel bleiben privat. Ohne `ttlMs` gilt ein Tag, endliche
+   Laufzeiten sind auf einen Tag begrenzt. Ein ausdrücklich gesetztes
+   `ttlMs: null` bleibt bis zum Widerruf aktiv.
+3. Das System berücksichtigt neue passende Nachrichten ab Abonnement.
+   Eine erfolgreiche HTTP-Annahme bestätigt nur die Übergabe. Für die
+   Funktionsprüfung muss der gewünschte Client das Ereignis tatsächlich
+   verarbeiten. Testnachrichten nur nach gesondertem Auftrag senden.
+4. `whatsapp_bob_reply` akzeptiert die konkrete zugestellte `message_id` und
+   einen Antworttext. Bereits bestätigte Ausgaben werden nicht erneut gesendet.
+   Im Gruppenmodus werden Ziel, Mitgliedschaft und Zitat geprüft. Der Status
+   des Markierens als ungelesen ist getrennt vom Versandstatus.
+5. Über `events/unsubscribe` widerrufen. Dafür muss WhatsApp nicht online sein.
+   Danach die Brücke durch ein frisches Standardprofil ohne Bob-Felder ersetzen.
+   Allgemeine Sendefreigaben bei Bedarf ebenfalls entfernen.
 
-3. Erst nach erfolgreichem Abonnement eine neue Nachricht `Bob, antworte mit Verbindung erfolgreich.` im WhatsApp-Selbstchat senden.
-4. Erfolg erfordert ein bestätigtes Abonnement, akzeptierte Webhook-Zustellung und die tatsächliche Antwort im Selbstchat. Die vorherige Nachricht `Test Bob` ist kein Aktivierungstest: Sie beginnt nicht mit Bob und stammt von vor dem Abonnement.
+## Migration und Fehlerfälle
 
-## Validierung und Grenzen
+Unter `~/.config/whatsapp-dot-tunnel` liegen private Abonnements, Schlüssel,
+Ereignisprotokolle, Antwortreservierungen und gegebenenfalls Transkripte.
+Diese Daten können Nachrichten und Kennungen enthalten. Weder in Git
+übernehmen noch an einen Agenten oder ein öffentliches Ticket weiterleiten.
 
-99 Online-Tests bestanden vor der abschließenden Ergänzung von fsync und Ablaufbereinigung; danach 36 gezielte Tests für Bob, privaten MCP und Versand bestanden. Laufender Tunnel meldet ready/healthy; WhatsApp-Status CONNECTED. Direkte Discovery am installierten Runtime liefert das Ereignis und das Antwortwerkzeug. Noch keine Live-Callback-Verifikation oder Bob-Antwort geprüft.
+Version 0.4.0 trennt Ereigniszustand nach Konto und Ziel. Alte ungebundene
+`bob-state.json`-Dateien bleiben erhalten. Sie werden nicht automatisch
+übernommen. Beende alte Prozesse, sichere den Zustand privat und prüfe
+offene Zustellungen in WhatsApp. Lege die lokale Gruppenbindung bei Bedarf
+neu an und richte das Abonnement im gewünschten Client erneut ein.
+Überschreibe keine Versandjournale. Bei `DELIVERY_UNKNOWN` nicht wiederholen.
 
-Subscriptions/Anfragen/Antwortreservierungen liegen privat außerhalb Git. Callback-Ziele: HTTPS, DNS-Prüfung und gepinnte öffentliche Adresse pro Verbindung, keine Redirects, signierte Standard-Webhooks, Challenge-Prüfung. Subscription-Laufzeit maximal 24 Stunden; Erneuerung durch den Client erforderlich. Verpasstes Ereignis bei Unterbrechungen wird nicht über das Protokoll nachgespielt. Ein Lesezugriff liefert maximal 100 jüngste Nachrichten; große Bursts, Offlinezeiten, Callback-Rotation und die aktuelle Tunnel/MCP-2.0-Integration müssen noch live geprüft werden. Bis zu fünf begrenzte Zustellversuche mit derselben Ereignis-ID; kein automatischer erneuter WhatsApp-Versand.
+Für die Fehlersuche zuerst Host und Tunnel prüfen, dann Abonnement, Laufzeit,
+tatsächliche Webhook-Annahme und Verarbeitung im Client getrennt betrachten.
+Eine unterbrochene Zustellung eines Ereignisses kann begrenzt erneut versucht
+werden. Das ist keine Erlaubnis, eine WhatsApp-Nachricht erneut zu senden.
+Ein zusätzlicher Gruppenprozess wird durch eine lokale Sperre verhindert.
 
-Vor Installation wurden Runtime-Server, private Konfiguration und Tunnelprofil gesichert. Rückfall: gesicherten Server und Konfiguration wiederherstellen und ausschließlich den verwalteten WhatsApp-Tunnel neu starten. Das übrige Repository und andere Tunnel bleiben unberührt.
+Synthetische Prüfung ohne WhatsApp-Verbindung
 
-Quelle: https://developers.openai.com/plugins/build/mcp-events
+```sh
+node --test online/tests/bob-*.test.mjs online/tests/private-mcp.test.mjs
+```
