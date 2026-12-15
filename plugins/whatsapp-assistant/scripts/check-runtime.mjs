@@ -141,3 +141,32 @@ const size = imageSize(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwC
 assert.equal(size.width, 1);
 assert.equal(size.height, 1);
 console.log("Runtime imports, Puppeteer 23 arguments/process/pipe, extract-zip absence and imageSize API: OK (synthetic Node child only; no browser/login started)");
+
+// Explicit opt-in for a new server: exercise the installed Chrome with
+// an isolated profile, without visiting WhatsApp or loading account state.
+if (process.argv.includes("--browser-smoke")) {
+  const { hostPaths } = await import("../runtime/host-paths.mjs");
+  const { hardenChromeLaunch, isUnsafeChromeArgument } = await import("../runtime/security.mjs");
+  const { chromePath } = hostPaths({ env: {} });
+  const config = require(path.join(path.dirname(packagePath), "dist", "config", "puppeteer.config.js"));
+  const launch = hardenChromeLaunch({ puppeteerCore: puppeteer, openWaPuppeteerConfig: config });
+  const profile = mkdtempSync(path.join(tmpdir(), "whatsapp-browser-check-"));
+  let browser;
+  try {
+    browser = await puppeteer.launch({
+      executablePath: chromePath, userDataDir: profile, pipe: true, headless: true,
+      args: config.puppeteerConfig.chromiumArgs, ignoreDefaultArgs: launch.ignoreDefaultArgs,
+      timeout: 30000,
+    });
+    const args = browser.process().spawnargs;
+    assert.equal(args.some(isUnsafeChromeArgument), false);
+    assert.ok(args.includes("--remote-debugging-pipe"));
+    const page = await browser.newPage();
+    await page.goto("data:text/html,<title>isolated-browser-test</title>");
+    assert.equal(await page.title(), "isolated-browser-test");
+    console.log("Installed Chrome and Puppeteer passed the isolated offline page check. No WhatsApp session used.");
+  } finally {
+    try { await browser?.close(); }
+    finally { rmSync(profile, { recursive: true, force: true, maxRetries: 3 }); }
+  }
+}

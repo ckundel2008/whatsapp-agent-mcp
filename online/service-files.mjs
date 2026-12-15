@@ -5,7 +5,6 @@ import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { hostPaths } from '../plugins/whatsapp-assistant/runtime/host-paths.mjs';
-import { loadProfile } from './private-tunnel.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const xml = value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
@@ -50,18 +49,23 @@ export function renderService({ kind, platform = process.platform, home = homedi
   return { file: join(home, 'Library/LaunchAgents', label + '.plist'), service };
 }
 
-function main() {
+async function main() {
   const [kind, profile, ...extra] = process.argv.slice(2);
   if (extra.length || (kind === 'host' && profile)) throw Error('Invalid arguments.');
   const { file, service } = renderService({ kind, profile });
-  if (kind === 'tunnel') loadProfile({ profile });
+  // A standalone Linux host needs only the frozen runtime. Load the online
+  // adapter and its WebSocket dependency only when validating a tunnel.
+  if (kind === 'tunnel') {
+    const { loadProfile } = await import('./private-tunnel.mjs');
+    loadProfile({ profile });
+  }
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   writeFileSync(file, service, { mode: 0o600, flag: 'wx' });
   console.log('Created ' + file + '. Service has not been started.');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
-  try { main(); }
+  try { await main(); }
   catch (error) {
     process.stderr.write(error.code === 'EEXIST' ? 'Existing service file preserved. Inspect it before changing profiles.\n'
       : 'Check platform, paths and prepared profile. Usage: node online/service-files.mjs host | tunnel whatsapp-dot-NAME\n');

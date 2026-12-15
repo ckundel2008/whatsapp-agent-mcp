@@ -82,6 +82,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           export HOME="$(mktemp -d)"
+          node plugins/whatsapp-assistant/scripts/check-runtime.mjs --browser-smoke
           node online/linux-host.mjs init
           node online/service-files.mjs host
           systemd-analyze verify --man=no --generators=no "$HOME/.config/systemd/user/whatsapp-host.service"

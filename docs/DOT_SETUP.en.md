@@ -104,7 +104,7 @@ interactive terminal. SSH with a terminal works on a headless server.
   cd plugins/whatsapp-assistant/runtime &&
   PUPPETEER_SKIP_DOWNLOAD=1 pnpm install --prod --frozen-lockfile --ignore-scripts
 )
-node plugins/whatsapp-assistant/scripts/check-runtime.mjs
+node plugins/whatsapp-assistant/scripts/check-runtime.mjs --browser-smoke
 node online/linux-host.mjs init
 node online/linux-host.mjs link
 ```

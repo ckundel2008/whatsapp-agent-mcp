@@ -23,6 +23,16 @@ in CI. See [runtime dependency verification](DEPENDENCIES.md) for frozen
 installation and audits. Local listener tests need permission to open
 temporary Unix sockets and loopback ports.
 
+### Check a server before pairing
+
+After the frozen runtime install, run
+`node plugins/whatsapp-assistant/scripts/check-runtime.mjs --browser-smoke`.
+This optional check starts the installed Chrome through the pinned Puppeteer
+stack using a fresh temporary profile. It loads an inline test page, checks
+the browser flags and pipe, then closes the browser and removes the profile.
+It never opens WhatsApp. If Chrome cannot start, fix the installation and
+sandbox support before attempting pairing.
+
 ### Test a real tunnel client without WhatsApp
 
 Use the official [client release](https://github.com/openai/tunnel-client/releases/latest)
