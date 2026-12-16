@@ -3,6 +3,7 @@ set -eu
 umask 077
 
 LABEL="de.local.codex-whatsapp-assistant"
+USER_ID=$(/usr/bin/id -u)
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 PLUGIN_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
 APP_ROOT="$HOME/Library/Application Support/WhatsApp Assistant"
@@ -102,6 +103,13 @@ for dependency_fork in braces http-cache-semantics sprintf-js; do
   done
 done
 /usr/bin/install -m 600 "$PLUGIN_ROOT/runtime/service.mjs" "$RUNTIME_DIR/service.mjs"
+for module in bob-browser-startup bob-group-members bob-self-chat daemon-failure host-paths openwa-message-compat; do
+  /usr/bin/install -m 600 "$PLUGIN_ROOT/runtime/$module.mjs" "$RUNTIME_DIR/$module.mjs"
+done
+/bin/mkdir -p "$RUNTIME_DIR/vendor/rimraf-literal" "$RUNTIME_DIR/patches"
+for source in vendor/rimraf-literal/package.json vendor/rimraf-literal/index.cjs patches/chromium-bidi@0.11.0.patch; do
+  /usr/bin/install -m 600 "$PLUGIN_ROOT/runtime/$source" "$RUNTIME_DIR/$source"
+done
 /usr/bin/install -m 600 "$PLUGIN_ROOT/runtime/attachments.mjs" "$RUNTIME_DIR/attachments.mjs"
 /usr/bin/install -m 600 "$PLUGIN_ROOT/runtime/media-reads.mjs" "$RUNTIME_DIR/media-reads.mjs"
 /usr/bin/install -m 600 "$PLUGIN_ROOT/runtime/display-names.mjs" "$RUNTIME_DIR/display-names.mjs"
@@ -151,9 +159,10 @@ if [ ! -f "$APP_ROOT/.authenticated" ]; then
     /bin/chmod 700 "$SESSION_DIR"
     echo "Unvollstaendige Erstanmeldung gesichert unter: $FAILED_SESSION"
   fi
-  echo "Einmalige WhatsApp-Anmeldung: Bitte den folgenden QR-Code mit dem Hauptkonto scannen."
+  echo "WhatsApp > Verknüpfte Geräte > Gerät hinzufügen. Den QR-Code nur lokal scannen."
+  echo "Alternativ die aktuelle Datei $APP_ROOT/setup-qr.png lokal öffnen. Sie wird beim Beenden entfernt."
   /bin/rm -f "$APP_ROOT/.setup-complete"
-  "$RUNTIME_DIR/bin/node" "$RUNTIME_DIR/daemon.mjs" --setup
+  "$RUNTIME_DIR/bin/node" "$RUNTIME_DIR/daemon.mjs" --setup --terminal-qr
   if [ ! -f "$APP_ROOT/.setup-complete" ]; then
     echo "Die WhatsApp-Anmeldung wurde nicht als CONNECTED bestaetigt; Installation abgebrochen." >&2
     exit 1
@@ -182,8 +191,8 @@ RUNTIME_ESCAPED=$(escape_sed "$(xml_text "$RUNTIME_DIR")")
 /usr/bin/install -m 600 "$PLIST.tmp" "$PLIST"
 /bin/rm -f "$PLIST.tmp"
 
-/bin/launchctl bootout "gui/$UID" "$PLIST" >/dev/null 2>&1 || true
-/bin/launchctl bootstrap "gui/$UID" "$PLIST"
+/bin/launchctl bootout "gui/$USER_ID" "$PLIST" >/dev/null 2>&1 || true
+/bin/launchctl bootstrap "gui/$USER_ID" "$PLIST"
 
 attempt=0
 READY=false

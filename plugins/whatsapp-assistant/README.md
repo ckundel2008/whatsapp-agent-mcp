@@ -34,6 +34,12 @@ in a native host; in a browser panel use the copy action. See [UI acceptance](..
 
 ### Private Dot UI
 
+For a personal Dot, use the full repository and follow the
+[German setup](https://github.com/ckundel2008/whatsapp-agent-mcp/blob/main/docs/PRIVATE_DOT_CONNECTION.md)
+or [English setup](https://github.com/ckundel2008/whatsapp-agent-mcp/blob/main/docs/DOT_SETUP.en.md).
+The private adapter starts with status only. Chat access, image reading
+and local audio transcription are separate grants.
+
 The private Secure MCP Tunnel can expose this same MCP App resource and its
 UI-only actions when its local profile explicitly contains `allowUi: true`.
 The default remains `false`, so existing Dot profiles keep their text-tool
@@ -167,15 +173,13 @@ targets from incoming messages. See [Migration](docs/MIGRATION.md) for old rules
 Only existing chats: text history and confirmed text or UI attachment replies.
 The six model-facing tools remain text-only. No new numbers, bulk sends, forwards,
 incoming-triggered replies, calls, deletion, archiving or group administration.
-Windows/Linux runtime installers and remote/cloud-only/mobile clients are not
-supported. The stable community source release is Codex-focused: the existing
-Codex Desktop path with runtime 0.2.0 passed limited interactive live checks.
-Claude and other clients are experimental. Fresh plugin installation, recovery
-and real scheduled sends remain untested. See [the exact scope](../../docs/COMPATIBILITY.md#release-scope).
+The Mac installer in this folder uses launchd. The full repository also
+includes an experimental Linux and WSL2 host for personal Dots. Claude and
+other clients remain experimental. See [the exact scope](https://github.com/ckundel2008/whatsapp-agent-mcp/blob/main/docs/COMPATIBILITY.md#release-scope).
 
 ## License
 
 Own plugin/runtime source: [MIT](LICENSE). Publisher metadata: `ckundel2008`.
 Source repository: [ckundel2008/whatsapp-agent-mcp](https://github.com/ckundel2008/whatsapp-agent-mcp),
-with the `v0.3.1` UI candidate prepared locally. Public publication is not complete. OpenWA and other dependencies are not
+version `0.4.0`. OpenWA and other dependencies are not
 relicensed; see [third-party notices](THIRD_PARTY_NOTICES.md).

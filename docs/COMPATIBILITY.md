@@ -5,6 +5,20 @@ file format is not proof of authenticated client acceptance.
 
 ## Release scope
 
+**0.4.0** adds a private [personal Dot setup](DOT_SETUP.en.md). The host
+runs the WhatsApp session. The Dot can be used on another device with the
+connected plugin. Checking the tunnel on the host and calling the tool from
+the intended Dot are separate acceptance steps.
+
+| Target | Current evidence |
+| --- | --- |
+| macOS with Chrome | Local installer, LaunchAgent and existing-account status checks. |
+| x86-64 Linux with Chrome and systemd | Experimental host bootstrap and user units. Synthetic tests only for pairing. |
+| Windows with WSL2 | Experimental Linux route in a running Ubuntu distribution. Native Windows services are unsupported. |
+| ChatGPT personal Dot | Requires an eligible workspace, private plugin and Secure MCP Tunnel. See [validation](VALIDATION.md) for what was exercised. |
+
+### Historical Codex release
+
 `v0.2.0` is a stable, Codex-focused community source release. Its live evidence
 covers the existing Codex Desktop path with runtime 0.2.0: status, selected-chat
 search/read, preparation without delivery and confirmed interactive text sending
@@ -80,9 +94,8 @@ recovery and deployment acceptance remain the operator's responsibility.
    disconnected/unknown delivery handling, and private logs.
 7. Record client/runtime versions and only the achieved acceptance level.
 
-Unsupported: Windows/Linux runtime installation, browser-only/cloud-only
-clients, mobile, public HTTP endpoints, remote relay, incoming-media downloads,
-new-number sends. The 0.3.0 graphical candidate supports user-selected outgoing
-attachments; real media delivery and actual native-host support remain unverified.
-Unit tests on Linux do not establish Linux runtime support. Public GitHub
-distribution is distinct from submission to any official plugin directory.
+Native Windows installation, running without a WhatsApp host, public
+production hosting, bulk sends and new-number sends are outside this scope.
+Selected media display, model image retrieval, local audio transcription
+and sending have distinct permissions. GitHub source distribution and
+official plugin-directory acceptance are independent.

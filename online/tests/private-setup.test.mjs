@@ -4,7 +4,7 @@ import test from 'node:test';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readPrivateJson } from '../config.mjs';
-import { setupPrivateMcp } from '../private-setup.mjs';
+import { setupPrivateMcp, selectChat } from '../private-setup.mjs';
 
 const fingerprint = 'a'.repeat(64);
 
@@ -96,5 +96,34 @@ test('ambiguous scopes and implicit write flags fail before daemon access', asyn
     const { output } = fixture(t); let calls = 0;
     await assert.rejects(setupPrivateMcp({ output, ...flags, dispatch: async () => { calls++; } }));
     assert.equal(calls, 0); assert.equal(existsSync(output), false);
+  }
+});
+
+test('local picker selects only the requested page without previews, strips controls and preserves the account binding', async t => {
+  const { output } = fixture(t);
+  const answers = ['Alice', 'n', '1'], prompts = [];
+  const status = { connected: true, account_fingerprint: fingerprint };
+  const dispatch = async (method, params) => {
+    if (method === 'uiStatus') return status;
+    assert.equal(method, 'listChats');
+    assert.equal(params.include_preview, false);
+    return { chats: [{ title: 'Ali\x1b[2Jce', chat_id: params.cursor ? 'chosen' : 'first' }], next_cursor: params.cursor ? null : 'next' };
+  };
+  const pick = await selectChat({ dispatch, ask: async prompt => { prompts.push(prompt); return answers.shift(); } });
+  assert.doesNotMatch(prompts.join(''), /\x1b/);
+  assert.deepEqual(pick.chatIds, ['chosen']);
+  await assert.rejects(setupPrivateMcp({ ...pick, output, dispatch: async () => ({ ...status, account_fingerprint: 'b'.repeat(64) }) }), /Account changed/);
+  assert.equal(existsSync(output), false);
+  await setupPrivateMcp({ ...pick, output, dispatch, allowImages: true });
+  assert.deepEqual(readPrivateJson(output), { expectedAccountFingerprint: fingerprint, allowedChatIds: ['chosen'], allowImages: true });
+});
+test('media flags require a separate chat grant and never imply each other or sending', async t => {
+  const dispatch = async () => ({ connected: true, account_fingerprint: fingerprint });
+  for (const key of ['allowImages', 'allowAudio']) {
+    const { output } = fixture(t);
+    await assert.rejects(setupPrivateMcp({ [key]: true, output, dispatch }));
+    await assert.rejects(setupPrivateMcp({ [key]: 1, allChats: true, output, dispatch }));
+    await setupPrivateMcp({ [key]: true, chatIds: ['chosen'], output, dispatch });
+    assert.deepEqual(readPrivateJson(output), { expectedAccountFingerprint: fingerprint, allowedChatIds: ['chosen'], [key]: true });
   }
 });

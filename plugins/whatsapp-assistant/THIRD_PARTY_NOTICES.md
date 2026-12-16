@@ -1,5 +1,14 @@
 # Third-party notices
 
+Version 0.4.0 includes a compatibility patch for
+[Chromium BiDi](https://github.com/GoogleChromeLabs/chromium-bidi) 0.11.0
+(Apache-2.0). The patch updates Zod error access in its CJS and ESM builds.
+The literal-path removal adapter is project code using Node's filesystem API.
+The [OpenAI tunnel client](https://github.com/openai/tunnel-client),
+[FFmpeg](https://ffmpeg.org/) and [whisper.cpp](https://github.com/ggml-org/whisper.cpp)
+are separately installed tools. They and any model weights retain their
+own terms. Their binaries and weights are not bundled here.
+
 This plugin distributes its own source, three repaired third-party source forks
 and a pinned dependency lockfile, not
 node_modules, WhatsApp sessions, Chrome binaries or OpenWA source. Its own

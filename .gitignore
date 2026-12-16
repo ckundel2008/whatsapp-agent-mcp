@@ -30,6 +30,16 @@ coverage/
 **/*session*.data.json
 **/*session*.data.json.*
 **/qr*.png
+**/setup-qr*.png
+**/setup-qr*.tmp
+**/setup-qr-meta.json
+**/private-mcp.json
+**/bob-group.json
+**/bob-audio/
+**/whatsapp-dot-tunnel/
+**/whatsapp-dot-*.binding.json
+**/whatsapp-dot-*.yaml
+**/whatsapp-dot-*.health
 **/qr*.svg
 *.tgz
 *.zip

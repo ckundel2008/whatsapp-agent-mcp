@@ -2,6 +2,7 @@
 set -eu
 
 LABEL="de.local.codex-whatsapp-assistant"
+USER_ID=$(/usr/bin/id -u)
 APP_ROOT="$HOME/Library/Application Support/WhatsApp Assistant"
 LOG_DIR="$HOME/Library/Logs/WhatsApp Assistant"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
@@ -14,7 +15,7 @@ elif [ "$#" -gt 0 ]; then
   exit 2
 fi
 
-/bin/launchctl bootout "gui/$UID" "$PLIST" >/dev/null 2>&1 || true
+/bin/launchctl bootout "gui/$USER_ID" "$PLIST" >/dev/null 2>&1 || true
 /bin/rm -f "$PLIST" "$APP_ROOT/openwa.sock"
 
 if [ "$APP_ROOT" != "$HOME/Library/Application Support/WhatsApp Assistant" ]; then

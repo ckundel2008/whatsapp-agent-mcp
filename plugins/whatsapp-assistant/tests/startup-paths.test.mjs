@@ -94,7 +94,8 @@ syncBuiltinESMExports();
       if (client === "mcp") {
         assert.notEqual(response.result.isError, true, response.result.content[0].text);
         assert.deepEqual(response.result.structuredContent, { connected: true, synthetic: true });
-      } else assert.deepEqual(response, { connected: true, synthetic: true });
+      } else if (client === "status-cli") assert.deepEqual(response, { connected: true, state: "UNKNOWN" });
+      else assert.deepEqual(response, { connected: true, synthetic: true });
     });
   }
 }

@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, mkdirSync, writeFileSync, existsSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { fileDigest, verifyVendoredDependencies } from "../runtime/vendor-check.mjs";
 
 const dependencyForks = verifyVendoredDependencies();
@@ -50,6 +51,44 @@ assert.doesNotMatch(readFileSync(new URL("../runtime/pnpm-lock.yaml", import.met
 const puppeteerPath = openWaRequire.resolve("puppeteer-core/package.json");
 const puppeteer = require(path.dirname(puppeteerPath));
 const puppeteerRequire = createRequire(puppeteerPath);
+const bidiRoot = path.dirname(puppeteerRequire.resolve("chromium-bidi/package.json"));
+for (const format of ["cjs", "esm"]) {
+  const file = path.join(bidiRoot, "lib", format, "protocol-parser", "protocol-parser.js");
+  const parser = format === "cjs" ? require(file) : await import(pathToFileURL(file).href);
+  assert.deepEqual(parser.Cdp.parseSendCommandRequest({ method: "Runtime.enable", params: { x: 1 } }), { method: "Runtime.enable", params: { x: 1 } });
+  assert.throws(() => parser.Cdp.parseSendCommandRequest({ method: 3 }), /Invalid|Expected|expected/);
+  assert.deepEqual(parser.BrowsingContext.parseNavigateParams({ context: "ctx", url: "https://example.test/" }), { context: "ctx", url: "https://example.test/" });
+}
+const bidiRequire = createRequire(path.join(bidiRoot, "package.json"));
+const zod = bidiRequire("zod");
+assert.equal(bidiRequire("zod/package.json").version, "4.6.6");
+assert.equal(zod.array(zod.number()).max(2).safeParse([1, 2, 3]).success, false);
+assert.ok(zod.array(zod.number()).max(2).safeParse(Array(10000).fill("bad")).error.issues.length < 100);
+
+// Test only inside a fresh isolated directory, including glob-like names and symlinks.
+const deleteTest = mkdtempSync(path.join(tmpdir(), "whatsapp-literal-rm-"));
+try {
+  const callers = ["patch-package", "puppeteer-extra-plugin-user-data-dir"];
+  for (const [index, caller] of callers.entries()) {
+    const resolveCaller = createRequire(openWaRequire.resolve(caller));
+    const rimraf = resolveCaller("rimraf");
+    assert.deepEqual(readFileSync(resolveCaller.resolve("rimraf")), readFileSync(new URL("../runtime/vendor/rimraf-literal/index.cjs", import.meta.url)));
+    const base = path.join(deleteTest, String(index));
+    mkdirSync(base);
+    const sibling = path.join(base, "keep");
+    mkdirSync(sibling);
+    writeFileSync(path.join(sibling, "sentinel"), "keep");
+    for (const name of ["ordinary", "*", "{a,b}", "link"]) {
+      const target = path.join(base, name);
+      if (name === "link") symlinkSync(sibling, target, "dir");
+      else { mkdirSync(target); writeFileSync(path.join(target, "file"), "test"); }
+      if (index === 0) rimraf.sync(target);
+      else await new Promise((resolve, reject) => rimraf(target, { maxBusyTries: 4 }, error => error ? reject(error) : resolve()));
+      assert.equal(existsSync(target), false);
+      assert.equal(readFileSync(path.join(sibling, "sentinel"), "utf8"), "keep");
+    }
+  }
+} finally { rmSync(deleteTest, { recursive: true, force: true }); }
 const browsersMain = puppeteerRequire.resolve("@puppeteer/browsers");
 const browsers = puppeteerRequire("@puppeteer/browsers");
 const browsersPackage = JSON.parse(readFileSync(path.resolve(path.dirname(browsersMain), "..", "package.json"), "utf8"));
@@ -102,3 +141,32 @@ const size = imageSize(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwC
 assert.equal(size.width, 1);
 assert.equal(size.height, 1);
 console.log("Runtime imports, Puppeteer 23 arguments/process/pipe, extract-zip absence and imageSize API: OK (synthetic Node child only; no browser/login started)");
+
+// Explicit opt-in for a new server: exercise the installed Chrome with
+// an isolated profile, without visiting WhatsApp or loading account state.
+if (process.argv.includes("--browser-smoke")) {
+  const { hostPaths } = await import("../runtime/host-paths.mjs");
+  const { hardenChromeLaunch, isUnsafeChromeArgument } = await import("../runtime/security.mjs");
+  const { chromePath } = hostPaths({ env: {} });
+  const config = require(path.join(path.dirname(packagePath), "dist", "config", "puppeteer.config.js"));
+  const launch = hardenChromeLaunch({ puppeteerCore: puppeteer, openWaPuppeteerConfig: config });
+  const profile = mkdtempSync(path.join(tmpdir(), "whatsapp-browser-check-"));
+  let browser;
+  try {
+    browser = await puppeteer.launch({
+      executablePath: chromePath, userDataDir: profile, pipe: true, headless: true,
+      args: config.puppeteerConfig.chromiumArgs, ignoreDefaultArgs: launch.ignoreDefaultArgs,
+      timeout: 30000,
+    });
+    const args = browser.process().spawnargs;
+    assert.equal(args.some(isUnsafeChromeArgument), false);
+    assert.ok(args.includes("--remote-debugging-pipe"));
+    const page = await browser.newPage();
+    await page.goto("data:text/html,<title>isolated-browser-test</title>");
+    assert.equal(await page.title(), "isolated-browser-test");
+    console.log("Installed Chrome and Puppeteer passed the isolated offline page check. No WhatsApp session used.");
+  } finally {
+    try { await browser?.close(); }
+    finally { rmSync(profile, { recursive: true, force: true, maxRetries: 3 }); }
+  }
+}

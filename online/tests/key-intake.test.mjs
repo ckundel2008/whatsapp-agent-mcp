@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, readFileSync, statSync, writeFileSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { startKeyIntake } from "../key-intake.mjs";
+import { startKeyIntake, storeRuntimeKey } from "../key-intake.mjs";
 
 test("one-use key intake validates origin/cookie/CSRF and saves only private local data", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "wa-key-intake-")), keyFile = join(dir, "runtime.secret");
@@ -42,4 +42,18 @@ test("key intake preserves existing files and refuses a symlink target", async (
   const link = join(dir, "link.secret"); symlinkSync(existing, link);
   await assert.rejects(startKeyIntake({ keyFile: link }));
   assert.equal(readFileSync(existing, "utf8"), "keep");
+});
+
+test("terminal credentials use the same exclusive, private local store as the browser", t => {
+  const dir = mkdtempSync(join(tmpdir(), "wa-terminal-")), target = join(dir, "runtime.secret");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  assert.throws(() => storeRuntimeKey(target, "short"));
+  const value = "sk-" + "SYNTHETIC".repeat(4);
+  storeRuntimeKey(target, value);
+  assert.throws(() => storeRuntimeKey(target, value + "other"));
+  assert.equal(readFileSync(target, "utf8"), value);
+  assert.equal(statSync(target).mode & 0o777, 0o600);
+  const alias = join(dir, "alias");
+  symlinkSync(join(dir, "absent"), alias);
+  assert.throws(() => storeRuntimeKey(alias, value));
 });

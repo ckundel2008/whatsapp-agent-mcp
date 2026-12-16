@@ -1,12 +1,27 @@
 # Privacy and trust boundaries
 
 The plugin runs a local OpenWA/Chrome daemon and connects through a Unix socket.
-It has no always-on network service or cloud relay. If the user explicitly runs
+The optional personal Dot profile uses an outbound Secure MCP Tunnel to
+OpenAI. Without that profile the local plugin works through stdio. If the user runs
 `scripts/run-ui.sh`, an optional HTTP adapter binds to loopback only
 (`127.0.0.1`, default port 8765) for the graphical UI. It uses a short-lived
 HttpOnly/SameSite session cookie and CSRF token; it does not expose the adapter
 to the LAN or public Internet. Chrome still connects to WhatsApp/Meta, and
 installation downloads packages from registries.
+
+## Personal Dot access
+
+A linked Chrome session stays on the host. Anyone with access to the private
+plugin can exercise its configured scope. Restrict its audience. Start with
+status only. Text results, explicitly selected images and locally produced
+transcripts can enter the AI context. The optional UI has its own media
+access. Verified group events are a separate opt-in that can transmit content
+to a configured webhook and store sensitive state locally.
+
+Keep `~/.config/whatsapp-dot-tunnel`, browser profiles, QR images, keys,
+grants and journals private. Linux and WSL2 store host data under
+`~/.local/share/whatsapp-assistant`. Stopping a local Codex plugin does not
+revoke a separate tunnel. See [how to disconnect](https://github.com/ckundel2008/whatsapp-agent-mcp/blob/main/docs/DOT_SETUP.en.md#stop-access).
 
 ## What leaves the local bridge
 

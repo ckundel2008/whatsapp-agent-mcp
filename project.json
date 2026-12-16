@@ -2,35 +2,40 @@
   "schemaVersion": 1,
   "name": "WhatsApp Assistant",
   "repository": "https://github.com/ckundel2008/whatsapp-agent-mcp",
-  "summary": "Local WhatsApp MCP server and agent plugin with a graphical UI preview for Codex on macOS, selected text/media and separately confirmed replies, plus an opt-in private personal-Dot pilot through Secure MCP Tunnel.",
-  "maintainer": { "name": "ckundel2008", "url": "https://github.com/ckundel2008" },
+  "summary": "WhatsApp Web MCP for local Codex and personal Dots. A private outbound Secure MCP Tunnel connects the Dot to a user-owned host. Start with status access and grant chats explicitly.",
+  "maintainer": {
+    "name": "ckundel2008",
+    "url": "https://github.com/ckundel2008"
+  },
   "license": {
     "ownSource": "MIT",
     "thirdPartyNotices": "https://github.com/ckundel2008/whatsapp-agent-mcp/blob/main/THIRD_PARTY_NOTICES.md"
   },
   "kind": "local-stdio-mcp-server-and-agent-plugin",
-  "maturity": "0.3.1-private-ui-candidate",
+  "maturity": "0.4.0-source",
   "release": {
-    "tag": "v0.3.1-candidate",
-    "scope": "0.3.1 private MCP App UI bridge and Dot pilot; UI resource and UI-only actions are opt-in through allowUi, while existing configurations remain UI-disabled by default. Local browser-panel reads and private ChatGPT status/search/read/preparation are verified; the native ChatGPT MCP App rendered on 2026-10-08 and showed connected status and German chat search. Real text sending, including through the personal Dot after the runtime update, was confirmed by the operator on 2026-10-03. Native Codex rendering, native UI history/media/send, live media delivery, reboot recovery and public hosting remain unverified",
+    "scope": "GitHub source for macOS and experimental Linux or Windows with WSL2. The optional Dot adapter supports scoped text, selected images, local German audio transcription, a private UI and confirmed sends. No public endpoint or registry installation is required.",
     "clientSupport": {
-      "codex": "primary target; historical 0.3.0 fresh local plugin installation, browser-panel rendering, connection and selected text read verified. The 0.3.1 local installation and registry/cache enablement are verified, and native ChatGPT MCP App rendering/status were checked on 2026-10-08. Native Codex rendering, fresh native Codex installation, native history/media/send and real UI send remain unverified",
+      "codex": "Primary local client on macOS. Historical acceptance and current limits are documented in docs/VALIDATION.md.",
       "claudeCode": "experimental; format/protocol checks only",
       "claudeDesktop": "experimental; configuration/protocol checks only",
       "cursor": "experimental; configuration/protocol checks only",
       "vscode": "experimental; configuration/protocol checks only",
-      "otherLocalMcpClients": "experimental; no blanket compatibility claim"
-    }
+      "otherLocalMcpClients": "experimental; no blanket compatibility claim",
+      "dot": "Private ChatGPT plugin with the official OpenAI Secure MCP Tunnel. Requires workspace access and a successful status call from the chosen Dot."
+    },
+    "version": "0.4.0"
   },
   "requirements": {
-    "platform": "macOS",
+    "platform": "macOS, or experimental x86-64 Linux with systemd including Ubuntu on WSL2",
     "node": ">=22.13",
     "pnpm": "11.19.0",
     "browser": "installed Google Chrome",
     "account": "user-authorized WhatsApp account linked locally",
-    "client": "local Codex, Claude Code or compatible stdio MCP client"
+    "client": "Local stdio MCP client, or a supported ChatGPT workspace, Dot and tunnel client"
   },
   "suitableFor": [
+    "Connecting a personal Dot to a private Mac, Linux server or Windows PC with WSL2",
     "Finding an intentionally selected existing WhatsApp chat",
     "Summarizing selected recent text using the chosen AI client",
     "Drafting a text reply and sending only after a new explicit recipient/text confirmation",
@@ -39,8 +44,8 @@
   "unsuitableFor": [
     "Official WhatsApp Business Platform integration or vendor-supported critical delivery",
     "Bulk outreach, new-number sends or incoming-triggered automatic replies",
-    "Model-facing media downloads, calls or full-history archives",
-    "Windows/Linux runtime installation or cloud-only operation without a user-owned WhatsApp host",
+    "Bulk media downloads, calls or full-history archives",
+    "Native Windows services or cloud-only operation without a user-controlled WhatsApp host",
     "Offline AI or a promise that requested data never reaches an AI provider"
   ],
   "capabilities": [
@@ -54,17 +59,20 @@
   "limitations": [
     "Text reads are selected-chat, paginated and bounded to the last 30 days; incomplete history is reported",
     "Unofficial OpenWA/WhatsApp Web integration may break or lead to account restrictions",
-    "The UI adapter listens only on loopback; the separate private Dot pilot uses the official Secure MCP Tunnel and has no public production endpoint. Chrome connects to WhatsApp; selected text-tool data and explicitly selected UI content enter the chosen AI context",
+    "The optional private tunnel passes requested text, metadata, selected images and transcripts to the AI context. The local browser panel listens on loopback.",
     "The host cannot cryptographically prove human confirmation or scheduler origin; bearer capabilities remain sensitive",
     "GitHub source distribution only; packages remain private, not an npm-installed product",
     "Own source MIT does not relicense OpenWA or other dependencies"
   ],
   "evidence": {
-    "reviewedAt": "2026-10-08",
-    "automatedTests": "The 0.3.1 candidate passes 162 local Node tests, 94 online tests and 17 synthetic browser cases on 2026-10-08, including real private-adapter UI, incoming images and attachment confirmation. Local listeners require host socket permissions. Strict release checks, frozen installation, all three installed security forks and the production audit pass. Two additional upstream dependency patches and a transparent local sprintf-js precision mitigation repair the newly reported advisories. Historical 0.3.0 CI evidence remains: all five hosted jobs passed on the repaired dependency and Chrome startup commit (8fe6e182bc369d6b915bc3d57b7a61d40af690d6, run 37098211435). The local 0.3.1 CLI installation/registry-cache check reports installed and enabled; the source-cache scan matched 109 source files after the third-party notice copy.",
-    "liveAcceptance": "Historical 0.3.0 fresh local plugin installation and Codex browser-panel rendering are verified. Selected text read, names and one incoming image were checked without exporting private content. Synthetic PNG/document preparation and exact-file confirmation were verified without upload/send. Private ChatGPT tunnel status/search/read/preparation is verified, and on 2026-10-03 the operator confirmed successful real text sending in personal use, explicitly including through the personal Dot after the runtime update. On 2026-10-08, the native ChatGPT MCP App opened through Plugin öffnen, rendered the German UI and showed connected status; chat-list/history reading and native UI media/send were not exercised. After explicit authorization, the repaired dependencies and Chrome startup fix were activated in the installed runtime/cached plugin; the managed daemon reconnected to the same account and private MCP status reported connected with confirmed sending enabled. Native Codex MCP-App rendering, native UI history/media/send, media delivery and reboot recovery remain unverified. Historical 0.2.0 evidence remains in CLIENT_ACCEPTANCE.md",
+    "reviewedAt": "2026-12-16",
+    "automatedTests": "Local and online Node suites, synthetic browser cases, frozen runtime installation, dependency checks and the official tunnel client's local proxy. See docs/VALIDATION.md for reproduction and limits.",
+    "liveAcceptance": "The new private adapter reported connected, read-only status from an existing Mac host. No chat or send was needed. New-account pairing on Linux and WSL2, reboot recovery and a new end-to-end remote Dot connection still need acceptance on the chosen host.",
     "sourceLinks": [
       "https://github.com/ckundel2008/whatsapp-agent-mcp/blob/main/README.md",
+      "https://github.com/ckundel2008/whatsapp-agent-mcp/blob/main/docs/PRIVATE_DOT_CONNECTION.md",
+      "https://github.com/ckundel2008/whatsapp-agent-mcp/blob/main/docs/DOT_SETUP.en.md",
+      "https://github.com/ckundel2008/whatsapp-agent-mcp/blob/main/docs/DOT_OPERATIONS.md",
       "https://github.com/ckundel2008/whatsapp-agent-mcp/blob/main/docs/FAQ.md",
       "https://github.com/ckundel2008/whatsapp-agent-mcp/blob/main/docs/COMPATIBILITY.md",
       "https://github.com/ckundel2008/whatsapp-agent-mcp/blob/main/docs/VALIDATION.md",
@@ -78,5 +86,9 @@
       "repository": "https://github.com/ckundel2008/codex-stream-deck",
       "relationship": "separate macOS Codex hardware project by the same publisher; not a dependency or Claude integration"
     }
+  ],
+  "optionalDotTools": [
+    "whatsapp_read_image",
+    "whatsapp_read_audio"
   ]
 }

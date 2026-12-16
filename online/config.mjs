@@ -1,10 +1,10 @@
 import { constants, closeSync, fsyncSync, fstatSync, lstatSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 
 export function readPrivateJson(file) {
-  const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stat = fstatSync(fd);
-    if (!stat.isFile() || (stat.mode & 0o077) || stat.size > 128 * 1024) {
+    if (!stat.isFile() || stat.uid !== process.getuid() || (stat.mode & 0o077) || stat.size > 128 * 1024) {
       throw new Error("Configuration must be a private regular file (0600), maximum 128 KiB.");
     }
     return JSON.parse(readFileSync(fd, "utf8"));

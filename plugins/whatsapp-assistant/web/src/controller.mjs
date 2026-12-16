@@ -330,8 +330,12 @@ export class WhatsAppController {
       this.update({ draft: "", attachment: null, sendUnknown: false, notice: "Versand von WhatsApp bestätigt." });
       void this.loadMessages();
     } catch (error) {
-      this.uncertain.set(prepared.chat_id, `${prepared.text}\u0000${prepared.attachment?.sha256 || ""}`);
-      this.update({ sendUnknown: true, error: `Versandergebnis unklar. Vor einem weiteren Versand bitte in WhatsApp prüfen. ${errorText(error)}` });
+      if (error?.code === "WHATSAPP_MEDIA_SEND_UNAVAILABLE") {
+        this.update({ sendUnknown: false, error: errorText(error) });
+      } else {
+        this.uncertain.set(prepared.chat_id, `${prepared.text}\u0000${prepared.attachment?.sha256 || ""}`);
+        this.update({ sendUnknown: true, error: `Versandergebnis unklar. Vor einem weiteren Versand bitte in WhatsApp prüfen. ${errorText(error)}` });
+      }
     } finally { const uploadId = this.state.uploadId; this.update({ sendBusy: false, uploadId: null }); if (uploadId) void this.cancelUpload(uploadId); }
   }
   async share(kind) {

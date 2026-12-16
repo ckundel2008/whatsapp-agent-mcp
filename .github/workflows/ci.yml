@@ -44,6 +44,7 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - run: node scripts/check-release.mjs
+      - run: npm run release:package && npm run release:verify
       - run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: plugins/whatsapp-assistant/web
       - run: node --test --test-timeout=30000 plugins/whatsapp-assistant/tests/*.test.mjs
@@ -72,5 +73,30 @@ jobs:
         env:
           PUPPETEER_SKIP_DOWNLOAD: 1
       - run: node plugins/whatsapp-assistant/scripts/check-runtime.mjs
+      - run: pnpm audit --prod
+        working-directory: plugins/whatsapp-assistant/runtime
+  linux-host:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: 11.19.0
+          run_install: false
+      - run: pnpm install --prod --frozen-lockfile --ignore-scripts
+        working-directory: plugins/whatsapp-assistant/runtime
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: 1
+      - name: Check Linux host initialization without linking WhatsApp
+        run: |
+          export HOME="$(mktemp -d)"
+          node plugins/whatsapp-assistant/scripts/check-runtime.mjs --browser-smoke
+          node online/linux-host.mjs init
+          node online/service-files.mjs host
+          systemd-analyze verify --man=no --generators=no "$HOME/.config/systemd/user/whatsapp-host.service"
+          test ! -e "$HOME/.local/share/whatsapp-assistant/.authenticated"
       - run: pnpm audit --prod
         working-directory: plugins/whatsapp-assistant/runtime

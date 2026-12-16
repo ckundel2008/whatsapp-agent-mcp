@@ -1,5 +1,30 @@
 # Release notes
 
+## 0.4.0 — private WhatsApp for personal Dots (2026-12-16)
+
+Copy the request in [German](PRIVATE_DOT_CONNECTION.md) or
+[English](DOT_SETUP.en.md) to start with account-bound status only. The
+private stdio adapter runs behind the official OpenAI Secure MCP Tunnel.
+macOS uses launchd. Linux and Ubuntu on WSL2 use experimental systemd
+user services. The setup does not require public HTTP hosting.
+
+**Upgrade notes**
+
+- Preserve the existing session, private data and delivery journals. Use a
+  fresh named profile when migrating from a tunnel without a binding file,
+  moving paths or changing permissions. Run only one tunnel client.
+- Existing text profiles gain no automatic media access. Enable selected
+  images and local German transcription separately. The optional UI has
+  its own media path.
+- The optional [event bridge](BOB_WHATSAPP_BRIDGE.md) now checks the
+  self-chat or a privately pinned single-member group. Old unbound event
+  state is retained but no longer loaded. Recreate intended subscriptions.
+- Mac installations copy every required runtime module, patch and local
+  dependency. QR setup requires a fresh connected proof. Transient network
+  failures can restart the managed host. Unknown deliveries stay blocked.
+- [Validation](VALIDATION.md) distinguishes local tests and historical live
+  results. No public catalog entry or hosted service is implied.
+
 ## 0.3.1 — private MCP App UI bridge (2026-10-08)
 
 This candidate adds the private Dot UI bridge to the existing bundled UI. The

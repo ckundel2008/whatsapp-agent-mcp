@@ -1,3 +1,6 @@
+import { isBobGroupId } from "./host-paths.mjs";
+import { groupMembersProjection } from './bob-group-members.mjs';
+import { verifyBobSelfChat } from "./bob-self-chat.mjs";
 import { createHash, randomBytes, randomUUID as nodeRandomUUID } from "node:crypto";
 import { AttachmentStore, MAX_ATTACHMENT_BYTES } from "./attachments.mjs";
 import { HISTORY_WINDOW_MS as MEDIA_HISTORY_WINDOW_MS, MAX_MEDIA_READ_BYTES, MAX_PROFILE_BYTES, MediaReadStore, decodeCanonicalBase64, mediaPlaceholder, openMediaProjection, profilePictureProjection, uiMessagesProjection, validMime, validateOwnerToken } from "./media-reads.mjs";
@@ -211,6 +214,9 @@ export async function sendExistingTextProjection({
   expectedGroup,
   expectedAccountId,
   body,
+  bobGroupOnly = false,
+  pinnedBobGroup = null,
+  replyToMessageId = null,
 }) {
   if (operation !== "sendExistingText") throw new Error("Unsupported fixed browser projection.");
   const root = globalThis.window || globalThis;
@@ -235,6 +241,22 @@ export async function sendExistingTextProjection({
     chat?.isReadOnly === true
   ) return { status: "identity_changed" };
 
+  let bobMetadata;
+  if(bobGroupOnly){
+    if(!pinnedBobGroup || targetChatId !== pinnedBobGroup || !isGroup)return {status:'identity_changed'};
+    const collection=root.require?.('WAWebGroupMetadataCollection');
+    if(typeof collection?.find!=='function')return {status:'identity_changed'};
+    const cached=collection.get?.(targetChatId);if(cached)cached.stale=true;
+    bobMetadata=await collection.find(targetChatId);
+  }
+  const singletonStillVerified=()=>{
+    if(!bobGroupOnly)return true;
+    const prefs=root.require?.('WAWebUserPrefsMeUser');
+    const own=[prefs?.getMaybeMePnUser?.(),prefs?.getMaybeMeLidUser?.()].map(w=>w?._serialized).filter(Boolean);
+    const ps=bobMetadata?.participants?.getModelsArray?.()||bobMetadata?.participants?._models||bobMetadata?.participants?.models;
+    return bobMetadata?.stale===false&&bobMetadata?.hasIncompleteParticipantInformation!==true&&bobMetadata.size===1&&Array.isArray(ps)&&ps.length===1&&own.includes(ps[0]?.id?._serialized);
+  };
+  if(!singletonStillVerified())return {status:'identity_changed'};
   const modelsOf = () => {
     const values = chat?.msgs?._models || chat?.msgs?.models || [];
     return Array.isArray(values) ? values : Array.from(values || []);
@@ -260,6 +282,21 @@ export async function sendExistingTextProjection({
       return { status: "identity_changed" };
     }
   }
+  let quotedMessage=null;
+  if(replyToMessageId){
+    if(!bobGroupOnly)return {status:'identity_changed'};
+    quotedMessage=modelsOf().find(m=>(m.id?._serialized||String(m.id||''))===replyToMessageId)||store?.Msg?.get?.(replyToMessageId);
+    const own=[userPrefs?.getMaybeMePnUser?.(),userPrefs?.getMaybeMeLidUser?.()].map(w=>w?._serialized).filter(Boolean);
+    const author=quotedMessage?.id?.participant?._serialized||quotedMessage?.author?._serialized||quotedMessage?.from?._serialized;
+    const remote=quotedMessage?.id?.remote?._serialized||quotedMessage?.to?._serialized;
+    if(!quotedMessage||remote!==targetChatId||quotedMessage.id?.fromMe!==true||!own.includes(author)||(!['chat','ptt'].includes(quotedMessage.type)&&quotedMessage.isPtt!==true))return {status:'identity_changed'};
+  }
+  let quotedContext={};
+  if(quotedMessage){
+    if(typeof quotedMessage.msgContextInfo!=='function')return {status:'send_unavailable'};
+    quotedContext=quotedMessage.msgContextInfo(chat);
+    if(!quotedContext||quotedContext.quotedStanzaID!==quotedMessage.id.id)return {status:'identity_changed'};
+  }
   const canBuildMessage = Boolean(
     typeof MsgKey === "function" &&
       (typeof msgKeyModule?.newId === "function" || typeof root.WAPI?.getNewId === "function") &&
@@ -268,6 +305,7 @@ export async function sendExistingTextProjection({
       typeof widFactory?.asUserWidOrThrow === "function" &&
       typeof addAndSend === "function",
   );
+  const describeError=(error,stage)=>({stage,name:error?.name,function_name:String(error?.message||'').match(/([A-Za-z_$][A-Za-z0-9_$.]*) is not a function/)?.[1]||null,property:String(error?.message||'').match(/(?:reading|setting) ['"]([A-Za-z_$][A-Za-z0-9_$]{0,60})['"]/)?.[1]||null,frames:String(error?.stack||'').split('\n').slice(1,9).map(l=>l.match(/at\s+([A-Za-z0-9_$.]+)/)?.[1]).filter(Boolean)});
   const sendTextToChat = canBuildMessage
     ? async (target, text) => {
         const lidUser = userPrefs.getMaybeMeLidUser();
@@ -304,9 +342,14 @@ export async function sendExistingTextProjection({
           isNewMsg: true,
           type: "chat",
           ...ephemeralFields,
+          ...quotedContext,
         };
-        const pendingResult = await addAndSend(target, message);
-        if (Array.isArray(pendingResult)) await Promise.all(pendingResult);
+        if(!singletonStillVerified())return {status:"identity_changed"};
+        let pendingResult;
+        try { pendingResult = await addAndSend(target, message); }
+        catch(error) { return {diagnostic:describeError(error,'native_add')}; }
+        try { if (Array.isArray(pendingResult)) await Promise.all(pendingResult); }
+        catch(error) { return {diagnostic:describeError(error,'native_commit')}; }
         return { id: newId };
       }
     : null;
@@ -330,6 +373,7 @@ export async function sendExistingTextProjection({
     return "";
   };
   const pending = await sendTextToChat(chat, body);
+  if(pending?.diagnostic)return {status:'unconfirmed',diagnostic:pending.diagnostic};
   const expectedMessageId = messageIdOf(pending?.id);
   if (!expectedMessageId) return { status: "unconfirmed" };
 
@@ -341,7 +385,10 @@ export async function sendExistingTextProjection({
       String(message?.type || "chat") === "chat" &&
       String(message?.body ?? message?.content ?? "") === body
     );
-    if (sent) return { status: "sent", message_id: expectedMessageId };
+    if (sent){
+      if(quotedMessage && sent.quotedStanzaID!==quotedMessage.id.id)return {status:'unconfirmed'};
+      return {status:'sent',message_id:expectedMessageId,...(quotedMessage?{reply_to_message_id:replyToMessageId}:{})};
+    }
     if (attempt < 39) await new Promise((resolve) => setTimeout(resolve, 25));
   }
   return { status: "unconfirmed" };
@@ -384,7 +431,7 @@ export async function sendExistingAttachmentProjection({ operation, targetChatId
     || typeof rawPrep?.prepRawMedia !== "function" || typeof OpaqueData?.createFromData !== "function"
     || typeof storage?.getOrCreateMediaObject !== "function" || typeof types?.msgToMediaType !== "function"
     || typeof uploader?.uploadMedia !== "function" || typeof dataUrl !== "string"
-    || !dataUrl.startsWith(`data:${mime};base64,`)) return { status: "send_unavailable" };
+    || !dataUrl.startsWith(`data:${mime};base64,`)) return { status: "send_unavailable", reason: "required_module_unavailable" };
   const binary = root.atob(dataUrl.slice(dataUrl.indexOf(",") + 1));
   const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
   const file = new root.File([bytes], name, { type: mime });
@@ -394,7 +441,7 @@ export async function sendExistingAttachmentProjection({ operation, targetChatId
   const prep = rawPrep.prepRawMedia(opaque, { asDocument: !isRaster, asSticker: false, asGif: false, isPtt: false });
   const media = await prep.waitForPrep();
   if (!unchanged()) return { status: "identity_changed" };
-  if (!media?.filehash || (!isRaster && media.type !== "document")) return { status: "send_unavailable" };
+  if (!media?.filehash || (!isRaster && media.type !== "document")) return { status: "send_unavailable", reason: "prepared_media_invalid" };
   const mediaObject = storage.getOrCreateMediaObject(media.filehash);
   if (!(media.mediaBlob instanceof OpaqueData)) media.mediaBlob = await OpaqueData.createFromData(media.mediaBlob, media.mediaBlob.type);
   media.renderableUrl = media.mediaBlob.url();
@@ -409,8 +456,18 @@ export async function sendExistingAttachmentProjection({ operation, targetChatId
   const uploaded = await uploader.uploadMedia({ mimetype: media.mimetype, mediaObject, mediaType: types.msgToMediaType({ type: media.type, isGif: media.isGif, isNewsletter: false }) });
   if (!unchanged()) return { status: "identity_changed" };
   const entry = uploaded?.mediaEntry;
-  if (!entry?.mmsUrl || !entry?.mediaKey) return { status: "send_unavailable" };
-  media.set({ clientUrl: entry.mmsUrl, deprecatedMms3Url: entry.deprecatedMms3Url, directPath: entry.directPath,
+  if (!entry) return { status: "send_unavailable", reason: "upload_entry_missing" };
+  const clientUrl = [entry.mmsUrl, entry.staticUrl, entry.deprecatedMms3Url]
+    .find(url => typeof url === "string" && url.trim().length > 0);
+  if (!clientUrl) return { status: "send_unavailable", reason: "upload_url_missing", fields: {
+    mms_url: typeof entry.mmsUrl === "string" && entry.mmsUrl.length > 0,
+    static_url: typeof entry.staticUrl === "string" && entry.staticUrl.length > 0,
+    deprecated_mms3_url: typeof entry.deprecatedMms3Url === "string" && entry.deprecatedMms3Url.length > 0,
+    direct_path: typeof entry.directPath === "string" && entry.directPath.length > 0,
+    media_key: !!entry.mediaKey,
+  } };
+  if (!entry.mediaKey) return { status: "send_unavailable", reason: "upload_key_missing" };
+  media.set({ clientUrl, deprecatedMms3Url: entry.deprecatedMms3Url, directPath: entry.directPath,
     mediaKey: entry.mediaKey, mediaKeyTimestamp: entry.mediaKeyTimestamp, filehash: mediaObject.filehash,
     encFilehash: entry.encFilehash, uploadhash: entry.uploadHash, size: mediaObject.size,
     streamingSidecar: entry.sidecar, firstFrameSidecar: entry.firstFrameSidecar, mediaHandle: null });
@@ -421,9 +478,9 @@ export async function sendExistingAttachmentProjection({ operation, targetChatId
   const stanza = await msgKey.newId();
   if (!unchanged()) return { status: "identity_changed" };
   const key = new MsgKey({ from, to: chat.id, id: stanza, participant, selfDir: "out" });
-  const keyText = (value) => typeof value === "string" ? value : value?._serialized || (typeof value?.toString === "function" ? String(value) : "");
+  const keyText = (value) => typeof value === "string" ? value : value?._serialized || (typeof value?.$1 === "string" && value.$1) || (typeof value?.toString === "function" ? String(value) : "");
   const expectedId = keyText(key);
-  if (!/^true_/.test(expectedId) || expectedId.length < 10) return { status: "send_unavailable" };
+  if (!/^true_/.test(expectedId) || expectedId.length < 10) return { status: "send_unavailable", reason: "message_key_invalid" };
   const message = { ...get("WAWebGetEphemeralFieldsMsgActionsUtils")?.getEphemeralFields?.(chat), ...media.toJSON(),
     id: key, ack: 0, from, to: chat.id, local: true, self: "out", t: Math.floor(Date.now() / 1000), isNewMsg: true,
     type: media.type, body: media.preview || "", caption, filename: name };
@@ -474,8 +531,11 @@ export function createWhatsAppService({
   randomUUID = nodeRandomUUID,
   randomCapability = () => randomBytes(32).toString("base64url"),
   automationPolicy = null,
+  bobGroupId = null,
 } = {}) {
   if (!client) throw new Error("client is required.");
+  if (bobGroupId !== null && !isBobGroupId(bobGroupId)) throw new Error("Invalid Bob group binding.");
+  const isPinnedGroup = id => bobGroupId !== null && id === bobGroupId;
 
   const approvals = new Map();
   const sendReservations = [];
@@ -804,6 +864,117 @@ export function createWhatsAppService({
   }
 
   const handlers = {
+    async verifyBobReplyTarget(params){
+      checkedObject(params,['chat_id','message_id'],'verifyBobReplyTarget');
+      if(!isPinnedGroup(params.chat_id)||typeof params.message_id!=='string'||!params.message_id)throw new Error('BOB_GROUP_OUT_OF_SCOPE');
+      await requireConnected();
+      return client.pup(({chatId,messageId})=>{
+        const root=globalThis.window||globalThis,chat=root.Store?.Chat?.get?.(chatId),prefs=root.require?.('WAWebUserPrefsMeUser');
+        const own=[prefs?.getMaybeMePnUser?.(),prefs?.getMaybeMeLidUser?.()].map(w=>w?._serialized).filter(Boolean),models=chat?.msgs?.getModelsArray?.()||chat?.msgs?._models||chat?.msgs?.models||[];
+        const m=(models.find(m=>(m.id?._serialized||String(m.id||''))===messageId)||root.Store?.Msg?.get?.(messageId)),author=m?.id?.participant?._serialized||m?.author?._serialized||m?.from?._serialized,remote=m?.id?.remote?._serialized||m?.to?._serialized;
+        const verified=chat?.id?._serialized===chatId&&remote===chatId&&m?.id?.fromMe===true&&own.includes(author)&&(['chat','ptt'].includes(m.type)||m.isPtt===true);
+        let quote_context_verified=false;try{const ctx=verified&&typeof m.msgContextInfo==='function'?m.msgContextInfo(chat):null;quote_context_verified=!!ctx&&ctx.quotedStanzaID===m.id.id;}catch{}
+        return {verified,quote_context_verified};
+      },{chatId:params.chat_id,messageId:params.message_id});
+    },
+    async bobAccountStatus(params){
+      checkedObject(params,[],'bobAccountStatus');
+      const status=await handlers.status({}),account=status.connected?await currentAccountId():'';
+      return {connected:status.connected,account_fingerprint:account?createHash('sha256').update(account,'utf8').digest('hex'):null};
+    },
+    async downloadBobVoice(params){
+      checkedObject(params,['chat_id','message_id'],'downloadBobVoice');
+      if(!isPinnedGroup(params.chat_id)||typeof params.message_id!=='string'||!params.message_id)throw new Error('BOB_GROUP_OUT_OF_SCOPE');
+      if((await handlers.verifyBobGroup({chat_id:params.chat_id})).verified!==true)throw new Error('BOB_GROUP_MEMBERSHIP_UNKNOWN');
+      const account=await currentAccountId();
+      const allowed=await client.pup(({chatId,messageId})=>{
+        const root=globalThis.window||globalThis,chat=root.Store?.Chat?.get?.(chatId),prefs=root.require?.('WAWebUserPrefsMeUser');
+        const own=[prefs?.getMaybeMePnUser?.(),prefs?.getMaybeMeLidUser?.()].map(w=>w?._serialized).filter(Boolean);
+        const ms=chat?.msgs?.getModelsArray?.()||chat?.msgs?._models||chat?.msgs?.models||[];
+        const m=(ms.find(m=>(m.id?._serialized||String(m.id||''))===messageId)||root.Store?.Msg?.get?.(messageId)),author=m?.id?.participant?._serialized||m?.author?._serialized||m?.from?._serialized;
+        return chat?.id?._serialized===chatId&&m?.id?.fromMe===true&&own.includes(author)&&(m.type==='ptt'||m.isPtt===true)&&!m.quotedStanzaID&&!m.quotedMsg&&Number(m.duration||0)<=180&&Number(m.size||0)<=900*1024;
+      },{chatId:params.chat_id,messageId:params.message_id});
+      if(!allowed)throw new Error('BOB_VOICE_NOT_VERIFIED');
+      const result=await client.pup(openMediaProjection,{operation:'openMedia',targetChatId:params.chat_id,messageId:params.message_id,expectedAccountId:account,sinceMs:now()-MEDIA_HISTORY_WINDOW_MS});
+      if(result?.status!=='ready'||!/^audio\/(ogg|opus|mpeg|mp4|aac|wav)(;.*)?$/i.test(result.mime||''))throw new Error('BOB_VOICE_UNAVAILABLE');
+      const bytes=decodeCanonicalBase64(result.bytes,900*1024);
+      if(await currentAccountId()!==account||(await handlers.verifyBobGroup({chat_id:params.chat_id})).verified!==true)throw new Error('BOB_GROUP_IDENTITY_CHANGED');
+      return {chat_id:params.chat_id,message_id:params.message_id,mime:result.mime,data_base64:bytes.toString('base64'),byte_length:bytes.length};
+    },
+    async readBobGroupUnreadState(params){
+      checkedObject(params,['chat_id'],'readBobGroupUnreadState');
+      if(!isPinnedGroup(params.chat_id))throw new Error('BOB_GROUP_OUT_OF_SCOPE');
+      if((await handlers.verifyBobGroup(params)).verified!==true)throw new Error('BOB_GROUP_MEMBERSHIP_UNKNOWN');
+      return client.pup(({chatId})=>{
+        const root=globalThis.window||globalThis,chat=root.Store?.Chat?.get?.(chatId);
+        if(chat?.id?._serialized!==chatId)return null;
+        return {chat_id:chatId,unread_count:Number(chat.unreadCount||0),marked_unread:chat.markedUnread===true,unread_attributes:Object.fromEntries(Object.entries(chat.attributes||chat._attributes||{}).filter(([k,v])=>/unread/i.test(k)&&['boolean','number'].includes(typeof v)))};
+      },{chatId:params.chat_id});
+    },
+    async markBobGroupUnread(params){
+      checkedObject(params,['chat_id','message_id'],'markBobGroupUnread');
+      if(!isPinnedGroup(params.chat_id)||typeof params.message_id!=='string'||!params.message_id)throw new Error('BOB_GROUP_OUT_OF_SCOPE');
+      if((await handlers.verifyBobGroup({chat_id:params.chat_id})).verified!==true)throw new Error('BOB_GROUP_MEMBERSHIP_UNKNOWN');
+      const ownMessage=await client.pup(({chatId,messageId})=>{
+        const root=globalThis.window||globalThis,chat=root.Store?.Chat?.get?.(chatId),prefs=root.require?.('WAWebUserPrefsMeUser');
+        const own=[prefs?.getMaybeMePnUser?.(),prefs?.getMaybeMeLidUser?.()].map(w=>w?._serialized).filter(Boolean);
+        const ms=chat?.msgs?.getModelsArray?.()||chat?.msgs?._models||chat?.msgs?.models||[];
+        const m=ms.find(m=>(m.id?._serialized||String(m.id||''))===messageId);
+        const author=m?.id?.participant?._serialized||m?.author?._serialized||m?.from?._serialized;
+        return chat?.id?._serialized===chatId&&m?.id?.fromMe===true&&own.includes(author);
+      },{chatId:params.chat_id,messageId:params.message_id});
+      if(!ownMessage)throw new Error('BOB_GROUP_MESSAGE_NOT_VERIFIED');
+      await client.markAsUnread(params.chat_id);
+      const state=await handlers.readBobGroupUnreadState({chat_id:params.chat_id});
+      const marked=state?.marked_unread===true||state?.unread_count>0||state?.unread_count===-1;
+      return {chat_id:params.chat_id,marked_unread:marked,verified:marked,unread_state:state,checked_at:new Date().toISOString()};
+    },
+    async readBobGroupMessages(params) {
+      checkedObject(params,['chat_id'],'readBobGroupMessages');
+      if(!isPinnedGroup(params.chat_id))throw new Error('BOB_GROUP_OUT_OF_SCOPE');
+      if((await handlers.verifyBobGroup(params)).verified!==true)throw new Error('BOB_GROUP_MEMBERSHIP_UNKNOWN');
+      await resolveChat(params.chat_id);
+      return client.pup(({chatId})=>{
+        const root=globalThis.window||globalThis,prefs=root.require?.('WAWebUserPrefsMeUser');
+        const own=[prefs?.getMaybeMePnUser?.(),prefs?.getMaybeMeLidUser?.()].map(w=>w?._serialized||'').filter(Boolean);
+        const chat=root.Store?.Chat?.get?.(chatId);
+        if(chat?.id?._serialized!==chatId)return null;
+        const local=chat?.msgs?.getModelsArray?.()||chat?.msgs?._models||chat?.msgs?.models||[],global=root.Store?.Msg?.getModelsArray?.()||root.Store?.Msg?._models||root.Store?.Msg?.models||[];
+        const seen=new Set(),ms=[...local,...global].filter(m=>{const remote=m.id?.remote?._serialized||m.to?._serialized,id=m.id?._serialized||String(m.id||'');if(remote!==chatId||!id||seen.has(id))return false;seen.add(id);return true;}).sort((a,b)=>Number(a.t||0)-Number(b.t||0));
+        return {chat:{chat_id:chatId},messages:ms.slice(-200).map(m=>{
+          const id=m.id?._serialized||String(m.id||''),author=m.id?.participant?._serialized||m.author?._serialized||m.from?._serialized||'';
+          const remote=m.id?.remote?._serialized||m.to?._serialized||'';
+          const t=Number(m.t||0)*1000;
+          return {message_id:id,chat_id:chatId,author_id:author,authenticated_author:own.includes(author)&&remote===chatId&&m.id?.fromMe===true,from_me:m.id?.fromMe===true,type:m.isNotification?'excluded':m.type==='ptt'||m.isPtt===true?'ptt':m.isMedia?'excluded':m.type,text:typeof m.body==='string'?m.body:'',quoted:!!(m.quotedMsg||m.quotedStanzaID||m.quotedMsgKey||m.contextInfo?.stanzaId),reply_to_stanza_id:m.quotedStanzaID||null,reply_to_message_id:m.quotedMsg?.id?._serialized||null,duration_seconds:m.type==='ptt'?Number(m.duration||0):null,timestamp:Number.isFinite(t)&&t>0?new Date(t).toISOString():null};
+        })};
+      },{chatId:params.chat_id});
+    },
+    async sendBobGroupPrepared(params) {
+      checkedObject(params,['approval_id','reply_to_message_id'],'sendBobGroupPrepared');
+      const approval=approvals.get(params.approval_id);
+      if(!approval||!isPinnedGroup(approval.chatId)||approval.uploadId)throw new Error('BOB_GROUP_OUT_OF_SCOPE');
+      if((await handlers.verifyBobGroup({chat_id:approval.chatId})).verified!==true)throw new Error('BOB_GROUP_MEMBERSHIP_UNKNOWN');
+      if(params.reply_to_message_id!==undefined&&(typeof params.reply_to_message_id!=='string'||!params.reply_to_message_id))throw new Error('BOB_REPLY_ID_REQUIRED');
+      approval.replyToMessageId=params.reply_to_message_id||null;
+      approval.bobGroupOnly=true;
+      return handlers.sendPrepared({approval_id:params.approval_id});
+    },
+    async verifyBobGroup(params) {
+      checkedObject(params, ['chat_id'], 'verifyBobGroup');
+      if(!isPinnedGroup(params.chat_id)) throw new Error('BOB_GROUP_OUT_OF_SCOPE');
+      await requireConnected();
+      const before = await currentAccountId();
+      const members = await client.pup(groupMembersProjection, {chatId:params.chat_id});
+      const own = await client.pup(() => {
+        const root=globalThis.window||globalThis,prefs=root.require?.('WAWebUserPrefsMeUser');
+        return [prefs?.getMaybeMePnUser?.(),prefs?.getMaybeMeLidUser?.()].map(w=>w?._serialized||String(w||'')).filter(Boolean);
+      });
+      if(!before || before !== await currentAccountId() || !Array.isArray(members) || !members.length || !Array.isArray(own) || !own.length) return {verified:false,reason:'membership_unknown'};
+      const ids=members.map(w=>typeof w==='string'?w:w?._serialized).filter(Boolean);
+      return {verified:ids.length===members.length && ids.length===1 && own.includes(ids[0]),member_count:ids.length,only_authenticated_account:ids.length===1&&own.includes(ids[0]),checked_at:new Date().toISOString()};
+    },
+
+    async verifyBobSelfChat(params) { return verifyBobSelfChat(client, params); },
     async checkAttachmentPreparation(params) {
       checkedObject(params, [], "checkAttachmentPreparation");
       await requireConnected();
@@ -1189,7 +1360,11 @@ export function createWhatsAppService({
           name: attachment.name, mime: attachment.mime, caption: approval.text,
         });
         if (result?.status === "identity_changed") throw new Error("Chat identity changed or account changed after approval; prepare the message again.");
-        if (result?.status === "send_unavailable") throw new Error("WhatsApp media sending is unavailable in the current web client.");
+        if (result?.status === "send_unavailable") {
+          const reason = ["required_module_unavailable", "prepared_media_invalid", "upload_entry_missing", "upload_url_missing", "upload_key_missing", "message_key_invalid"].includes(result?.reason)
+            ? result.reason : "unavailable";
+          throw Object.assign(new Error("WhatsApp media sending is unavailable in the current web client."), { mediaDiagnostic: reason });
+        }
         if (result?.status !== "sent" || typeof result?.message_id !== "string" || !result.message_id) throw new Error("WhatsApp did not confirm the attachment send operation.");
         return { sent: true, chat_id: approval.chatId, recipient: approval.chatTitle, message_id: result.message_id, attachment: approval.attachment };
       }
@@ -1200,7 +1375,11 @@ export function createWhatsAppService({
         expectedGroup: approval.chatType === "group",
         expectedAccountId: approval.accountId,
         body: approval.text,
+        bobGroupOnly: approval.bobGroupOnly === true,
+        ...(approval.bobGroupOnly ? { pinnedBobGroup: bobGroupId } : {}),
+        replyToMessageId: approval.replyToMessageId || null,
       });
+      if(result?.diagnostic)throw Object.assign(new Error('BOB_SEND_DIAGNOSTIC'),{bobDiagnostic:result.diagnostic});
       if (result?.status === "identity_changed") {
         throw new Error("Chat identity changed or account changed after approval; prepare the message again.");
       }
@@ -1412,7 +1591,7 @@ export function createWhatsAppService({
         logger({ operation: method, duration_ms: Math.max(0, now() - startedAt), success: true });
         return result;
       } catch (error) {
-        logger({ operation: method, duration_ms: Math.max(0, now() - startedAt), success: false, error_code: error?.name || "Error" });
+        logger({ operation: method, duration_ms: Math.max(0, now() - startedAt), success: false, error_code: error?.name || "Error", ...(error?.bobDiagnostic?{send_diagnostic:error.bobDiagnostic}:{}), ...(error?.mediaDiagnostic?{media_diagnostic:error.mediaDiagnostic}:{}), error_property: String(error?.message||'').match(/(?:reading|setting) ['"]([A-Za-z_$][A-Za-z0-9_$]{0,60})['"]/)?.[1] || null, error_location: String(error?.stack||'').split('\n').slice(1,7).map(line=>line.match(/([A-Za-z0-9_-]+\.(?:js|mjs):\d+:\d+)/)?.[1]).filter(Boolean) });
         throw error;
       }
     },

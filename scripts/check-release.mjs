@@ -31,6 +31,9 @@ export function checkRelease({ publish = false } = {}) {
   assert.match(portable.version, /^\d+\.\d+\.\d+$/);
   assert.equal(runtime.version, portable.version);
   assert.equal(repository.version, portable.version);
+  assert.equal(json("project.json").release.version, portable.version);
+  assert.equal(json("release/submission.json").candidate_version, portable.version);
+  assert.equal(json(prefix + "web/package.json").version, portable.version);
   assert.equal(runtime.private, true);
   assert.equal(repository.private, true);
   assert.equal(repository.license, portable.license);
@@ -68,6 +71,7 @@ export function checkRelease({ publish = false } = {}) {
   for (const file of files) {
     assert.ok(!/[\n\r]/.test(file) && !file.startsWith("/") && !file.split("/").includes(".."), `Unsafe package path: ${file}`);
     assert.ok(!/(^|\/)(node_modules|session|\.release-local|reauth-backup\.[^/]+)(\/|$)|(?:^|\/)(socket\.secret|automation\.hmac\.key|automation-policy\.json|automation-deliveries\.json|\.authenticated|\.setup-complete)$|\.(?:key|pem|sock|jsonl|tgz|zip)$/.test(file), `Private/generated publication file: ${file}`);
+    assert.ok(!/(^|\/)(?:whatsapp-dot-tunnel|bob-audio)(?:\/|$)|(?:^|\/)(?:setup-qr[^/]*|bob-group\.json|private-mcp\.json|whatsapp-dot-[^/]+\.(?:binding\.json|health|yaml))$|\.secret$/.test(file), `Private Dot publication file: ${file}`);
     const full = path.join(repoRoot, file);
     assert.equal(lstatSync(full).isSymbolicLink(), false, `Publication symlink: ${file}`);
     const extension = path.extname(file).toLowerCase();

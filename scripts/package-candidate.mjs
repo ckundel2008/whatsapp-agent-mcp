@@ -13,7 +13,15 @@ try {
   const list = path.join(working, "files.txt");
   writeFileSync(list, files.join("\0") + "\0", { mode: 0o600 });
   const archive = path.join(output, `whatsapp-assistant-${checked.version}-candidate-source.tar.gz`);
-  execFileSync("tar", ["-czf", archive, "-C", repoRoot, "--null", "-T", list]);
+  // macOS otherwise adds hidden AppleDouble records and local owner names.
+  // USTAR is sufficient for the source tree and has no extended-attribute records.
+  const flags = process.platform === "darwin"
+    ? ["--uid", "0", "--gid", "0", "--uname", "root", "--gname", "root",
+      "--no-mac-metadata", "--no-xattrs", "--no-acls", "--no-fflags"]
+    : ["--owner=0", "--group=0", "--numeric-owner"];
+  execFileSync("tar", ["-czf", archive, "--format=ustar", ...flags, "-C", repoRoot, "--null", "-T", list], {
+    env: { ...process.env, COPYFILE_DISABLE: "1" },
+  });
   chmodSync(archive, 0o600);
   const digest = createHash("sha256").update(readFileSync(archive)).digest("hex");
   const manifest = {
